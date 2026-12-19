@@ -1,5 +1,10 @@
 package nl.vanvrouwerff.iptv.ui.profiles
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.tv.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import nl.vanvrouwerff.iptv.ui.components.AvatarArt
+import nl.vanvrouwerff.iptv.ui.components.ProfileAvatar
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,9 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -31,11 +33,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,14 +45,27 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.foundation.lazy.list.TvLazyColumn
 import androidx.tv.foundation.lazy.list.TvLazyRow
 import androidx.tv.foundation.lazy.list.items
-import androidx.tv.material3.Button
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import nl.vanvrouwerff.iptv.R
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import nl.vanvrouwerff.iptv.ui.components.AppButton
+import nl.vanvrouwerff.iptv.ui.components.AppIconButton
+import nl.vanvrouwerff.iptv.ui.components.ButtonTone
+import nl.vanvrouwerff.iptv.ui.components.TvTextField
+import nl.vanvrouwerff.iptv.ui.theme.FocusStyle
+import nl.vanvrouwerff.iptv.ui.theme.tvFocus
+import nl.vanvrouwerff.iptv.ui.parental.NewPinPrompt
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
+import nl.vanvrouwerff.iptv.ui.theme.avatarTextColor
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -61,8 +76,21 @@ fun ProfilesScreen(
 ) {
     val state by vm.state.collectAsState()
     var pendingDelete by remember { mutableStateOf<ProfileRow?>(null) }
+    // Deeper handlers (editing, delete confirmation) register later and win over this one.
+    BackHandler(enabled = true, onBack = onBack)
+    val activeFocus = remember { FocusRequester() }
+    // A kids profile without a PIN keeps nobody out, so saving the first one asks for it.
+    val settings = nl.vanvrouwerff.iptv.IptvApp.get().settings
+    val pinSet by settings.parentalPinSet.collectAsState(initial = true)
+    var choosingPin by remember { mutableStateOf(false) }
+    LaunchedEffect(state.loading, state.editing == null, pendingDelete == null, choosingPin) {
+        if (!state.loading && state.editing == null && pendingDelete == null && !choosingPin) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { activeFocus.requestFocus() }
+        }
+    }
 
-    Box(modifier = Modifier.fillMaxSize().background(IptvPalette.BackgroundDeep)) {
+    Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -78,12 +106,7 @@ fun ProfilesScreen(
                         ),
                     )
                     Spacer(Modifier.weight(1f))
-                    Button(onClick = onBack) {
-                        Text(
-                            text = stringResource(R.string.detail_back),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        )
-                    }
+                    AppButton(text = stringResource(R.string.detail_back), onClick = onBack)
                 }
 
                 Text(
@@ -107,7 +130,10 @@ fun ProfilesScreen(
                         onEmoji = vm::updateDraftEmoji,
                         onKids = vm::updateDraftKids,
                         onCancel = vm::cancelEditing,
-                        onSave = vm::saveEditing,
+                        onSave = {
+                            choosingPin = editing.isKids && !pinSet
+                            vm.saveEditing()
+                        },
                         modifier = Modifier.fillMaxWidth().weight(1f),
                     )
                 } else if (pendingDelete != null) {
@@ -131,6 +157,7 @@ fun ProfilesScreen(
                         items(state.profiles, key = { it.id }) { row ->
                             ProfileRowCard(
                                 row = row,
+                                focusRequester = activeFocus.takeIf { row.isActive },
                                 onSelect = {
                                     vm.select(row.id)
                                     onPicked()
@@ -145,13 +172,23 @@ fun ProfilesScreen(
                     }
                 }
             }
+        if (choosingPin) {
+            NewPinPrompt(
+                onChosen = { pin ->
+                    vm.setParentalPin(pin)
+                    choosingPin = false
+                },
+                onCancel = { choosingPin = false },
+            )
         }
+    }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ProfileRowCard(
     row: ProfileRow,
+    focusRequester: FocusRequester?,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
     onDelete: (() -> Unit)?,
@@ -160,28 +197,28 @@ private fun ProfileRowCard(
     // one clickable parent. On Android TV a clickable tv.material3 Surface absorbs D-pad
     // focus as a single unit, which previously made the inline Rename/Delete buttons
     // unreachable: pressing OK on the card always fired onSelect and navigated away.
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(14.dp)
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Surface(
             onClick = onSelect,
-            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+            shape = ClickableSurfaceDefaults.shape(shape),
             colors = ClickableSurfaceDefaults.colors(
-                containerColor = if (row.isActive) IptvPalette.SurfaceLift else IptvPalette.SurfaceElevated,
+                containerColor = IptvPalette.SurfaceLift,
                 contentColor = IptvPalette.TextPrimary,
-                focusedContainerColor = IptvPalette.SurfaceLift,
+                focusedContainerColor = FocusStyle.Fill,
                 focusedContentColor = IptvPalette.TextPrimary,
             ),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
             modifier = Modifier
                 .weight(1f)
-                .then(
-                    if (row.isActive)
-                        Modifier.border(2.dp, IptvPalette.Accent, RoundedCornerShape(14.dp))
-                    else Modifier,
-                ),
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .onFocusChanged { focused = it.isFocused }
+                .tvFocus(focused, shape),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
@@ -194,13 +231,9 @@ private fun ProfileRowCard(
                         .background(Color(row.colorArgb)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = row.avatarEmoji ?: row.name.take(1).uppercase(),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            color = Color.White,
-                            fontWeight = FontWeight.Black,
-                        ),
-                    )
+                    CompositionLocalProvider(LocalContentColor provides avatarTextColor(Color(row.colorArgb))) {
+                        ProfileAvatar(row.avatarEmoji, row.name, letterSize = MaterialTheme.typography.titleLarge.fontSize)
+                    }
                 }
                 Spacer(Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -212,31 +245,25 @@ private fun ProfileRowCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (row.isActive) {
+                    val tags = listOfNotNull(
+                        stringResource(R.string.profiles_active).takeIf { row.isActive },
+                        stringResource(R.string.profiles_kids_label).takeIf { row.isKids },
+                    )
+                    if (tags.isNotEmpty()) {
                         Text(
-                            text = stringResource(R.string.profiles_active),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = IptvPalette.Accent,
-                                fontWeight = FontWeight.Bold,
-                            ),
+                            text = tags.joinToString("  ·  "),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (row.isActive) IptvPalette.Success else IptvPalette.TextSecondary,
                         )
                     }
                 }
             }
         }
-        Button(onClick = onEdit) {
-            Text(
-                stringResource(R.string.profiles_rename),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-        }
+        AppIconButton(Icons.Filled.Edit, stringResource(R.string.profiles_rename), onEdit, size = 48.dp)
         if (onDelete != null) {
-            Button(onClick = onDelete) {
-                Text(
-                    stringResource(R.string.profiles_delete),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
+            AppIconButton(Icons.Filled.Delete, stringResource(R.string.profiles_delete), onDelete, size = 48.dp)
+        } else {
+            Spacer(Modifier.width(48.dp))
         }
     }
 }
@@ -244,19 +271,24 @@ private fun ProfileRowCard(
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun AddProfileButton(onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(14.dp)
     Surface(
         onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+        shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.Transparent,
             contentColor = IptvPalette.TextSecondary,
-            focusedContainerColor = IptvPalette.SurfaceElevated,
+            focusedContainerColor = FocusStyle.Fill,
             focusedContentColor = IptvPalette.TextPrimary,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, IptvPalette.SurfaceLift, RoundedCornerShape(14.dp)),
+            .padding(horizontal = 6.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocus(focused, shape)
+            .border(1.dp, IptvPalette.Outline, shape),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
@@ -312,9 +344,10 @@ private fun EditingPanel(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(IptvPalette.SurfaceElevated)
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .background(IptvPalette.SurfaceLift.copy(alpha = 0.7f))
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             text = stringResource(
@@ -325,38 +358,23 @@ private fun EditingPanel(
                 fontWeight = FontWeight.SemiBold,
             ),
         )
-        OutlinedTextField(
+        TvTextField(
             value = editing.name,
             onValueChange = onName,
-            singleLine = true,
-            label = { androidx.compose.material3.Text(stringResource(R.string.profiles_name_label)) },
-            // Done on the on-screen keyboard commits the rename directly. Without this
-            // the user has to dismiss the IME (which hides Save), navigate D-pad to the
-            // Save button, and click it — an easy flow to lose your edit in.
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { onSave() }),
+            label = stringResource(R.string.profiles_name_label),
+            capitalization = KeyboardCapitalization.Words,
+            onDone = { runCatching { saveFocus.requestFocus() } },
             modifier = Modifier.fillMaxWidth(),
         )
-        Text(
-            text = stringResource(R.string.profiles_color_label),
-            style = MaterialTheme.typography.labelMedium,
-            color = IptvPalette.TextSecondary,
-        )
-        TvLazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(ProfileColorChoices, key = { it }) { argb ->
-                ColorSwatch(
-                    argb = argb,
-                    selected = argb == editing.colorArgb,
-                    onClick = { onColor(argb) },
-                )
-            }
-        }
         Text(
             text = stringResource(R.string.profiles_emoji_label),
             style = MaterialTheme.typography.labelMedium,
             color = IptvPalette.TextSecondary,
         )
-        TvLazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        TvLazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+        ) {
             items(ProfileEmojiChoices, key = { it ?: "__none__" }) { emoji ->
                 EmojiChip(
                     emoji = emoji,
@@ -365,28 +383,39 @@ private fun EditingPanel(
                 )
             }
         }
+        // A figure covers the whole circle, so a colour would change nothing.
+        if (AvatarArt.drawable(editing.avatarEmoji) == null) {
+            Text(
+                text = stringResource(R.string.profiles_color_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = IptvPalette.TextSecondary,
+            )
+            TvLazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(ProfileColorChoices, key = { it }) { argb ->
+                    ColorSwatch(
+                        argb = argb,
+                        selected = argb == editing.colorArgb,
+                        onClick = { onColor(argb) },
+                    )
+                }
+            }
+        }
         nl.vanvrouwerff.iptv.ui.settings.SwitchRow(
             title = stringResource(R.string.profiles_kids_label),
             body = stringResource(R.string.profiles_kids_body),
             checked = editing.isKids,
             onToggle = { onKids(!editing.isKids) },
+            modifier = Modifier.focusProperties { down = saveFocus },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(
+            AppButton(
+                text = stringResource(R.string.settings_save),
                 onClick = onSave,
+                tone = ButtonTone.Primary,
+                enabled = editing.name.isNotBlank(),
                 modifier = Modifier.focusRequester(saveFocus),
-            ) {
-                Text(
-                    stringResource(R.string.settings_save),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                )
-            }
-            Button(onClick = onCancel) {
-                Text(
-                    stringResource(R.string.favorites_done),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                )
-            }
+            )
+            AppButton(text = stringResource(R.string.profiles_delete_cancel), onClick = onCancel)
         }
     }
 }
@@ -417,29 +446,37 @@ private fun ColorSwatch(argb: Int, selected: Boolean, onClick: () -> Unit) {
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun EmojiChip(emoji: String?, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val art = AvatarArt.drawable(emoji) != null
     Surface(
         onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
+        shape = ClickableSurfaceDefaults.shape(CircleShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceLift,
+            containerColor = IptvPalette.SurfaceElevated,
             contentColor = IptvPalette.TextPrimary,
-            focusedContainerColor = IptvPalette.Accent,
+            focusedContainerColor = FocusStyle.Fill,
             focusedContentColor = Color.White,
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.1f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
-            .height(40.dp)
-            .then(
-                if (selected)
-                    Modifier.border(3.dp, IptvPalette.TextPrimary, RoundedCornerShape(999.dp))
-                else Modifier,
-            ),
+            .height(56.dp)
+            .then(if (emoji != null) Modifier.width(56.dp) else Modifier)
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocus(focused, CircleShape, 1.12f)
+            .then(if (selected && !focused) Modifier.border(3.dp, IptvPalette.Accent, CircleShape) else Modifier),
     ) {
-        Box(modifier = Modifier.padding(horizontal = 12.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            Text(
-                text = emoji ?: stringResource(R.string.profiles_emoji_none),
-                style = MaterialTheme.typography.titleMedium,
-            )
+        if (art) {
+            ProfileAvatar(emoji, "", letterSize = MaterialTheme.typography.titleMedium.fontSize)
+        } else {
+            Box(
+                modifier = Modifier.padding(horizontal = if (emoji == null) 16.dp else 0.dp).fillMaxHeight().align(Alignment.Center),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = emoji ?: stringResource(R.string.profiles_emoji_none),
+                    style = if (emoji == null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+                )
+            }
         }
     }
 }
@@ -471,18 +508,12 @@ private fun DeleteConfirmPanel(
             color = IptvPalette.TextSecondary,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onCancel, modifier = Modifier.focusRequester(cancelFocus)) {
-                Text(
-                    stringResource(R.string.profiles_delete_cancel),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-            }
-            Button(onClick = onConfirm) {
-                Text(
-                    stringResource(R.string.profiles_delete),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-            }
+            AppButton(
+                text = stringResource(R.string.profiles_delete_cancel),
+                onClick = onCancel,
+                modifier = Modifier.focusRequester(cancelFocus),
+            )
+            AppButton(text = stringResource(R.string.profiles_delete), onClick = onConfirm, tone = ButtonTone.Danger)
         }
     }
 }

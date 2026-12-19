@@ -1,20 +1,29 @@
 package nl.vanvrouwerff.iptv.data.settings
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
 class SettingsStore(private val context: Context) {
 
-    val sourceConfig: Flow<SourceConfig?> = context.dataStore.data.map { prefs ->
+    /** Every preference write re-emits the whole store; only pass on values that changed. */
+    private fun <T> pref(read: (Preferences) -> T): Flow<T> =
+        context.dataStore.data.map { read(it) }.distinctUntilChanged()
+
+    val sourceConfig: Flow<SourceConfig?> = pref { prefs ->
         when (prefs[TYPE]) {
             TYPE_M3U -> prefs[M3U_URL]?.takeIf { it.isNotBlank() }?.let(SourceConfig::M3u)
             TYPE_XTREAM -> {
@@ -29,8 +38,8 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    val playlistEtag: Flow<String?> = context.dataStore.data.map { it[PLAYLIST_ETAG] }
-    val playlistLastModified: Flow<String?> = context.dataStore.data.map { it[PLAYLIST_LAST_MODIFIED] }
+    val playlistEtag: Flow<String?> = pref { it[PLAYLIST_ETAG] }
+    val playlistLastModified: Flow<String?> = pref { it[PLAYLIST_LAST_MODIFIED] }
 
     /**
      * Currently-active profile. Defaults to the built-in "default" profile seeded by
@@ -38,7 +47,7 @@ class SettingsStore(private val context: Context) {
      * points at that one, so behaviour is identical to the pre-profile build.
      */
     val activeProfileId: Flow<String> =
-        context.dataStore.data.map { it[ACTIVE_PROFILE_ID] ?: DEFAULT_PROFILE_ID }
+        pref { it[ACTIVE_PROFILE_ID] ?: DEFAULT_PROFILE_ID }
 
     suspend fun setActiveProfile(id: String) {
         context.dataStore.edit { prefs -> prefs[ACTIVE_PROFILE_ID] = id }
@@ -50,7 +59,7 @@ class SettingsStore(private val context: Context) {
      * history. Returns null for profiles that have never played anything.
      */
     fun lastWatchedChannelId(profileId: String): Flow<String?> =
-        context.dataStore.data.map { it[lastWatchedKey(profileId)] }
+        pref { it[lastWatchedKey(profileId)] }
 
     suspend fun setLastWatched(profileId: String, channelId: String) {
         context.dataStore.edit { prefs -> prefs[lastWatchedKey(profileId)] = channelId }
@@ -62,7 +71,7 @@ class SettingsStore(private val context: Context) {
      * primitive and Proto DataStore would be overkill for five strings per profile.
      */
     fun recentSearches(profileId: String): Flow<List<String>> =
-        context.dataStore.data.map { prefs ->
+        pref { prefs ->
             prefs[recentSearchesKey(profileId)]
                 ?.split('\n')
                 ?.filter { it.isNotBlank() }
@@ -86,35 +95,58 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { prefs -> prefs.remove(recentSearchesKey(profileId)) }
     }
 
+    /** Live channels this profile really watched, latest first. */
+    fun recentChannelIds(profileId: String): Flow<List<String>> =
+        pref { prefs -> prefs[recentChannelsKey(profileId)]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList() }
+
+    suspend fun pushRecentChannel(profileId: String, channelId: String) {
+        val key = recentChannelsKey(profileId)
+        context.dataStore.edit { prefs ->
+            val others = prefs[key]?.split('\n')?.filter { it.isNotBlank() && it != channelId } ?: emptyList()
+            prefs[key] = (listOf(channelId) + others).take(RECENT_CHANNELS_MAX).joinToString("\n")
+        }
+    }
+
     /** Drop every per-profile key when a profile is deleted — no orphan prefs. */
     suspend fun wipeProfilePrefs(profileId: String) {
         context.dataStore.edit { prefs ->
             prefs.remove(lastWatchedKey(profileId))
             prefs.remove(recentSearchesKey(profileId))
+            prefs.remove(recentChannelsKey(profileId))
         }
     }
 
     private fun lastWatchedKey(profileId: String) =
         stringPreferencesKey("last_watched_id::$profileId")
 
+    private fun recentChannelsKey(profileId: String) =
+        stringPreferencesKey("recent_channels::$profileId")
+
     private fun recentSearchesKey(profileId: String) =
         stringPreferencesKey("recent_searches::$profileId")
 
     /** Epoch millis of the last successful catalogue refresh. 0 = never. */
-    val lastRefreshSuccessAt: Flow<Long> = context.dataStore.data.map { it[LAST_REFRESH_AT] ?: 0L }
+    val lastRefreshSuccessAt: Flow<Long> = pref { it[LAST_REFRESH_AT] ?: 0L }
 
     suspend fun markRefreshSuccess(nowMs: Long = System.currentTimeMillis()) {
         context.dataStore.edit { prefs -> prefs[LAST_REFRESH_AT] = nowMs }
     }
 
-    val lastEpgRefreshAt: Flow<Long> = context.dataStore.data.map { it[LAST_EPG_REFRESH_AT] ?: 0L }
+    val lastEpgRefreshAt: Flow<Long> = pref { it[LAST_EPG_REFRESH_AT] ?: 0L }
 
     suspend fun markEpgRefresh(nowMs: Long = System.currentTimeMillis()) {
         context.dataStore.edit { prefs -> prefs[LAST_EPG_REFRESH_AT] = nowMs }
     }
 
+    /** Fingerprint of the source the stored catalogue came from; null before the first refresh. */
+    val catalogueSource: Flow<String?> = pref { it[CATALOGUE_SOURCE] }
+
+    suspend fun setCatalogueSource(fingerprint: String) {
+        context.dataStore.edit { prefs -> prefs[CATALOGUE_SOURCE] = fingerprint }
+    }
+
     /** Version of the catalogue format stored in Room; below the app's version forces a full reload. */
-    val catalogueVersion: Flow<Int> = context.dataStore.data.map { it[CATALOGUE_VERSION] ?: 0 }
+    val catalogueVersion: Flow<Int> = pref { it[CATALOGUE_VERSION] ?: 0 }
 
     suspend fun setCatalogueVersion(version: Int) {
         context.dataStore.edit { prefs -> prefs[CATALOGUE_VERSION] = version }
@@ -127,7 +159,7 @@ class SettingsStore(private val context: Context) {
      * app boots straight into Channels.
      */
     val lastProfileSessionAt: Flow<Long> =
-        context.dataStore.data.map { it[LAST_PROFILE_SESSION_AT] ?: 0L }
+        pref { it[LAST_PROFILE_SESSION_AT] ?: 0L }
 
     suspend fun setLastProfileSessionAt(nowMs: Long = System.currentTimeMillis()) {
         context.dataStore.edit { prefs -> prefs[LAST_PROFILE_SESSION_AT] = nowMs }
@@ -139,29 +171,69 @@ class SettingsStore(private val context: Context) {
      * always :00 — a single knob is enough and avoids a fiddly minute-picker on the remote.
      */
     val autoRefreshEnabled: Flow<Boolean> =
-        context.dataStore.data.map { it[AUTO_REFRESH_ENABLED] ?: false }
+        pref { it[AUTO_REFRESH_ENABLED] ?: false }
 
     val autoRefreshHour: Flow<Int> =
-        context.dataStore.data.map { (it[AUTO_REFRESH_HOUR] ?: DEFAULT_AUTO_REFRESH_HOUR).coerceIn(0, 23) }
+        pref { (it[AUTO_REFRESH_HOUR] ?: DEFAULT_AUTO_REFRESH_HOUR).coerceIn(0, 23) }
 
     /** Hero trailers start by themselves after a short idle; users on slow boxes can opt out. */
     val trailersAutoplay: Flow<Boolean> =
-        context.dataStore.data.map { it[TRAILERS_AUTOPLAY] ?: true }
+        pref { it[TRAILERS_AUTOPLAY] ?: true }
 
     suspend fun setTrailersAutoplay(enabled: Boolean) {
         context.dataStore.edit { prefs -> prefs[TRAILERS_AUTOPLAY] = enabled }
     }
 
-    /** Four-digit parental PIN; empty when none is set. */
-    val parentalPin: Flow<String> = context.dataStore.data.map { it[PARENTAL_PIN].orEmpty() }
+    /** Open the app on the channel watched last, like a television does. */
+    val startOnLastChannel: Flow<Boolean> =
+        pref { it[START_ON_LAST_CHANNEL] ?: false }
 
+    suspend fun setStartOnLastChannel(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[START_ON_LAST_CHANNEL] = enabled }
+    }
+
+    /** True when a parental PIN protects Instellingen and the other profiles. */
+    val parentalPinSet: Flow<Boolean> = pref { it[PIN_HASH] != null || !it[PARENTAL_PIN].isNullOrEmpty() }
+
+    /** Stores a salted hash of [pin]; blank removes the PIN. */
     suspend fun setParentalPin(pin: String) {
-        context.dataStore.edit { prefs -> if (pin.isBlank()) prefs.remove(PARENTAL_PIN) else prefs[PARENTAL_PIN] = pin }
+        val hash = if (pin.isBlank()) null else withContext(Dispatchers.Default) { PinLock.hash(pin) }
+        context.dataStore.edit { prefs ->
+            prefs.remove(PARENTAL_PIN)
+            prefs.remove(PIN_FAILURES)
+            prefs.remove(PIN_LOCKED_UNTIL)
+            if (hash == null) prefs.remove(PIN_HASH) else prefs[PIN_HASH] = hash
+        }
+    }
+
+    /** Checks [pin], counting wrong attempts across restarts so a child can't keep guessing. */
+    suspend fun verifyPin(pin: String, now: Long = System.currentTimeMillis()): PinResult {
+        val prefs = context.dataStore.data.first()
+        val lockedFor = (prefs[PIN_LOCKED_UNTIL] ?: 0L) - now
+        if (lockedFor > 0L) return PinResult.Locked(lockedFor)
+        // Builds before this one stored the PIN itself; replace it by a hash on first use.
+        val legacy = prefs[PARENTAL_PIN]?.takeIf { it.isNotEmpty() }
+        val correct = withContext(Dispatchers.Default) {
+            if (legacy != null) legacy == pin else prefs[PIN_HASH]?.let { PinLock.matches(pin, it) } ?: true
+        }
+        if (correct) {
+            if (legacy != null) setParentalPin(pin)
+            else context.dataStore.edit { it.remove(PIN_FAILURES); it.remove(PIN_LOCKED_UNTIL) }
+            return PinResult.Correct
+        }
+        val failures = (prefs[PIN_FAILURES] ?: 0) + 1
+        val lockMs = PinLock.lockMs(failures)
+        context.dataStore.edit {
+            it[PIN_FAILURES] = failures
+            if (lockMs > 0L) it[PIN_LOCKED_UNTIL] = now + lockMs
+        }
+        return if (lockMs > 0L) PinResult.Locked(lockMs)
+        else PinResult.Wrong(attemptsLeft = PinLock.FREE_ATTEMPTS - failures)
     }
 
     /** Tunneled playback: the video hardware keeps audio and video in sync. */
     val hardwareAvSync: Flow<Boolean> =
-        context.dataStore.data.map { it[HARDWARE_AV_SYNC] ?: true }
+        pref { it[HARDWARE_AV_SYNC] ?: true }
 
     suspend fun setHardwareAvSync(enabled: Boolean) {
         context.dataStore.edit { prefs -> prefs[HARDWARE_AV_SYNC] = enabled }
@@ -169,17 +241,17 @@ class SettingsStore(private val context: Context) {
 
     /** Switch the display refresh rate to the stream's frame rate while playing. */
     val frameRateMatching: Flow<Boolean> =
-        context.dataStore.data.map { it[FRAME_RATE_MATCHING] ?: true }
+        pref { it[FRAME_RATE_MATCHING] ?: true }
 
     suspend fun setFrameRateMatching(enabled: Boolean) {
         context.dataStore.edit { prefs -> prefs[FRAME_RATE_MATCHING] = enabled }
     }
 
     /** Player defaults. Aspect: "FIT" | "FILL" | "ZOOM". Languages: ISO 639-1, "" = no preference. */
-    val playerAspect: Flow<String> = context.dataStore.data.map { it[PLAYER_ASPECT] ?: "FIT" }
-    val preferredAudioLanguage: Flow<String> = context.dataStore.data.map { it[AUDIO_LANGUAGE] ?: "" }
+    val playerAspect: Flow<String> = pref { it[PLAYER_ASPECT] ?: "FIT" }
+    val preferredAudioLanguage: Flow<String> = pref { it[AUDIO_LANGUAGE] ?: "" }
     /** "" = no preference, "off" = subtitles off by default, else an ISO 639-1 code. */
-    val preferredSubtitleLanguage: Flow<String> = context.dataStore.data.map { it[SUBTITLE_LANGUAGE] ?: "" }
+    val preferredSubtitleLanguage: Flow<String> = pref { it[SUBTITLE_LANGUAGE] ?: "" }
 
     suspend fun setPlayerAspect(value: String) {
         context.dataStore.edit { prefs -> prefs[PLAYER_ASPECT] = value }
@@ -206,7 +278,7 @@ class SettingsStore(private val context: Context) {
      * ("┃NL┃ …", "|UK| …"). Blank = keep the whole catalogue.
      */
     val categoryFilter: Flow<String> =
-        context.dataStore.data.map { it[CATEGORY_FILTER] ?: DEFAULT_CATEGORY_FILTER }
+        pref { it[CATEGORY_FILTER] ?: DEFAULT_CATEGORY_FILTER }
 
     suspend fun setCategoryFilter(raw: String) {
         context.dataStore.edit { prefs ->
@@ -253,13 +325,18 @@ class SettingsStore(private val context: Context) {
         val PLAYLIST_LAST_MODIFIED = stringPreferencesKey("playlist_last_modified")
         val LAST_REFRESH_AT = longPreferencesKey("last_refresh_at")
         val LAST_EPG_REFRESH_AT = longPreferencesKey("last_epg_refresh_at")
-        val CATALOGUE_VERSION = androidx.datastore.preferences.core.intPreferencesKey("catalogue_version")
+        val CATALOGUE_VERSION = intPreferencesKey("catalogue_version")
         val LAST_PROFILE_SESSION_AT = longPreferencesKey("last_profile_session_at")
         val ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
         val AUTO_REFRESH_ENABLED = booleanPreferencesKey("auto_refresh_enabled")
+        val START_ON_LAST_CHANNEL = booleanPreferencesKey("start_on_last_channel")
         val TRAILERS_AUTOPLAY = booleanPreferencesKey("trailers_autoplay")
         val HARDWARE_AV_SYNC = booleanPreferencesKey("hardware_av_sync")
         val PARENTAL_PIN = stringPreferencesKey("parental_pin")
+        val PIN_HASH = stringPreferencesKey("parental_pin_hash")
+        val PIN_FAILURES = intPreferencesKey("parental_pin_failures")
+        val PIN_LOCKED_UNTIL = longPreferencesKey("parental_pin_locked_until")
+        val CATALOGUE_SOURCE = stringPreferencesKey("catalogue_source")
         val FRAME_RATE_MATCHING = booleanPreferencesKey("frame_rate_matching")
         val PLAYER_ASPECT = stringPreferencesKey("player_aspect")
         val AUDIO_LANGUAGE = stringPreferencesKey("audio_language")
@@ -269,6 +346,7 @@ class SettingsStore(private val context: Context) {
         const val TYPE_M3U = "m3u"
         const val TYPE_XTREAM = "xtream"
         const val RECENT_SEARCHES_MAX = 6
+        const val RECENT_CHANNELS_MAX = 12
         const val DEFAULT_PROFILE_ID = "default"
         const val DEFAULT_AUTO_REFRESH_HOUR = 3
         const val DEFAULT_CATEGORY_FILTER = "NL, UK, US, USA, EN"

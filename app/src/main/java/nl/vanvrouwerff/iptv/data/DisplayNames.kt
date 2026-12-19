@@ -18,4 +18,35 @@ object DisplayNames {
         s = s.replace(Regex("""\s{2,}"""), " ")
         return s.ifBlank { raw.trim() }
     }
+
+    private val word = Regex("""\p{L}[\p{L}']*""")
+    private val lowercaseWords = setOf("en", "of", "de", "het", "van", "voor", "in", "op", "met", "uit", "the", "for", "and", "to", "und", "der", "die", "das", "et", "la", "le", "les")
+    private val shortWords = setOf("new", "top", "max", "fun", "all", "day", "pop", "war", "art")
+    private val abbreviations = setOf("ESPN", "HEVC", "IPTV", "UEFA", "FIFA", "DAZN", "FULLHD", "MOTOGP", "NASA", "XXXX")
+
+    /** A category the provider wrote in capitals reads as "Nederland HD", not "NEDERLAND HD". */
+    fun category(raw: String): String {
+        val name = clean(raw)
+        if (name.any { it.isLowerCase() }) return name
+        var first = true
+        return word.replace(name) { match ->
+            val text = match.value
+            val lower = text.lowercase()
+            val capitalised = lower.replaceFirstChar { it.uppercase() }
+            val result = when {
+                lower in lowercaseWords -> if (first) capitalised else lower
+                lower in shortWords -> capitalised
+                text.length <= 3 || text in abbreviations -> text
+                else -> capitalised
+            }
+            first = false
+            result
+        }
+    }
+
+    /** Drops a trailing "(2021)" when that year is already shown next to the title. */
+    fun withoutYear(name: String, year: String?): String {
+        if (year.isNullOrBlank()) return name
+        return name.removeSuffix("($year)").trim().ifEmpty { name }
+    }
 }

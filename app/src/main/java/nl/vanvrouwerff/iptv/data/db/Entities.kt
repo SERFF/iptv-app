@@ -44,7 +44,7 @@ data class ProfileEntity(
     val colorArgb: Int,
     val sortIndex: Int,
     val createdAt: Long,
-    /** Optional single-emoji avatar override; when null, render colour + initial instead. */
+    /** Optional avatar override: an emoji, or "art:<name>" for an illustrated figure; when null, render colour + initial instead. */
     val avatarEmoji: String? = null,
     /** Kids profile: adult categories are hidden and leaving it needs the parental PIN. */
     @androidx.room.ColumnInfo(defaultValue = "0") val isKids: Boolean = false,
@@ -121,6 +121,7 @@ data class WatchedEpisodeEntity(
 /** Lightweight projection used by replaceAll() to preserve addedAt across refreshes. */
 data class ChannelAddedAtRow(
     val id: String,
+    val type: String,
     val addedAt: Long,
 )
 

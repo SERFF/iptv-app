@@ -154,4 +154,12 @@ class M3uParserTest {
 
         assertEquals("Kids", ch.groupTitle)
     }
+
+    @Test
+    fun `video files and series episodes are not live channels`() {
+        assertEquals(ContentType.MOVIE, M3uParser.typeFor("http://x/series/u/p/9.mkv"))
+        assertEquals(ContentType.MOVIE, M3uParser.typeFor("http://x/vod/film.MP4?token=1"))
+        assertEquals(ContentType.TV, M3uParser.typeFor("http://x/live/u/p/2.ts"))
+        assertEquals(ContentType.TV, M3uParser.typeFor("http://x/stream.m3u8"))
+    }
 }

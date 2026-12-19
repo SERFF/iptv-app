@@ -18,6 +18,20 @@ object XtreamUrls {
     }
 
     /**
+     * Rebuilds a stored stream URL for the current source: same kind and file, current host
+     * and credentials. Returns [stored] unchanged when it isn't an Xtream stream URL.
+     */
+    fun rebase(stored: String, host: String, username: String, password: String): String {
+        val segments = stored.toHttpUrlOrNull()?.pathSegments ?: return stored
+        if (segments.size < 4) return stored
+        val kind = segments[segments.size - 4]
+        if (kind !in STREAM_KINDS) return stored
+        return stream(host, kind, username, password, segments.last())
+    }
+
+    private val STREAM_KINDS = setOf("live", "movie", "series")
+
+    /**
      * Catch-up as a finished HLS playlist:
      * `{host}/timeshift/{user}/{pass}/{minutes}/{yyyy-MM-dd:HH-mm}/{streamId}.m3u8`, with the
      * start time written in the server's own time zone.

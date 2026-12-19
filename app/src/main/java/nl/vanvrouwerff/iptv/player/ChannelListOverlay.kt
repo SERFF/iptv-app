@@ -29,7 +29,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,10 +41,10 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
-import coil.compose.AsyncImage
 import nl.vanvrouwerff.iptv.R
 import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.ui.theme.FocusStyle
+import nl.vanvrouwerff.iptv.ui.components.ChannelLogo
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
 import nl.vanvrouwerff.iptv.ui.theme.tvFocus
 
@@ -111,7 +110,7 @@ fun ChannelListOverlay(
                 color = IptvPalette.TextTertiary,
             )
             Text(
-                text = DisplayNames.clean(group.title),
+                text = DisplayNames.category(group.title),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
                     color = IptvPalette.TextPrimary,
@@ -190,7 +189,7 @@ private fun ChannelListItem(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = number?.let { "%03d".format(it) }.orEmpty(),
+                text = number?.toString().orEmpty(),
                 style = MaterialTheme.typography.labelMedium,
                 color = IptvPalette.TextTertiary,
                 modifier = Modifier.width(36.dp),
@@ -202,14 +201,12 @@ private fun ChannelListItem(
                     .background(IptvPalette.SurfaceElevated),
                 contentAlignment = Alignment.Center,
             ) {
-                if (channel.logoUrl != null) {
-                    AsyncImage(
-                        model = channel.logoUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.padding(3.dp),
-                    )
-                }
+                ChannelLogo(
+                    name = channel.name,
+                    url = channel.logoUrl,
+                    textStyle = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(3.dp),
+                )
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {

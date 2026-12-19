@@ -20,4 +20,18 @@ class XtreamUrlsTest {
             XtreamUrls.stream("http://host.tv", "movie", "us er", "p#ss/w", "9.mkv"),
         )
     }
+
+    @Test
+    fun `rebase moves a stored episode to the current login`() {
+        assertEquals(
+            "http://nieuw.tv:80/series/jan/nieuw/55.mkv".replace(":80", ""),
+            XtreamUrls.rebase("http://oud.tv:8080/series/jan/oud/55.mkv", "http://nieuw.tv", "jan", "nieuw"),
+        )
+    }
+
+    @Test
+    fun `rebase leaves other addresses alone`() {
+        val url = "http://cdn.tv/films/55.mkv"
+        assertEquals(url, XtreamUrls.rebase(url, "http://nieuw.tv", "jan", "nieuw"))
+    }
 }

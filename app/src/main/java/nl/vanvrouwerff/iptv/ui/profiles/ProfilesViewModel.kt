@@ -1,5 +1,6 @@
 package nl.vanvrouwerff.iptv.ui.profiles
 
+import nl.vanvrouwerff.iptv.ui.components.AvatarArt
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +29,7 @@ val ProfileColorChoices: List<Int> = listOf(
 )
 
 /** Avatar choices; null keeps the colour + initial tile. */
-val ProfileEmojiChoices: List<String?> = listOf(
+val ProfileEmojiChoices: List<String?> = AvatarArt.choices + listOf(
     null, "😀", "😎", "🦊", "🐼", "🦁", "🐸", "🦄", "⚽", "🎮", "🎬", "🌟",
 )
 
@@ -95,6 +96,10 @@ class ProfilesViewModel : ViewModel() {
         }
     }
 
+    fun setParentalPin(pin: String) {
+        viewModelScope.launch { settings.setParentalPin(pin) }
+    }
+
     fun select(id: String) {
         viewModelScope.launch { settings.setActiveProfile(id) }
     }
@@ -116,6 +121,7 @@ class ProfilesViewModel : ViewModel() {
                     id = null,
                     name = name,
                     colorArgb = color,
+                    avatarEmoji = AvatarArt.firstUnused(_state.value.profiles.map { row -> row.avatarEmoji }),
                 ),
             )
         }

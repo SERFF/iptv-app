@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.AudioFormat
 import android.media.MediaCodecList
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -22,6 +23,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -32,6 +34,7 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -56,6 +59,8 @@ import nl.vanvrouwerff.iptv.data.db.ChannelDao
 import nl.vanvrouwerff.iptv.data.db.WatchProgressEntity
 import nl.vanvrouwerff.iptv.data.db.WatchedEpisodeEntity
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
+import nl.vanvrouwerff.iptv.data.remote.NetErrors
+import nl.vanvrouwerff.iptv.goImmersive
 import nl.vanvrouwerff.iptv.data.db.toDomain
 import nl.vanvrouwerff.iptv.ui.theme.IptvTheme
 
@@ -78,7 +83,9 @@ class PlayerActivity : ComponentActivity() {
     private val frameRateProbe = FrameRateProbe()
     private var frameRateJob: kotlinx.coroutines.Job? = null
     private var liveProgramme by mutableStateOf<nl.vanvrouwerff.iptv.data.db.ProgrammeEntity?>(null)
+    private var liveNext by mutableStateOf<nl.vanvrouwerff.iptv.data.db.ProgrammeEntity?>(null)
     private var liveProgrammeJob: kotlinx.coroutines.Job? = null
+    private var favoriteIds by mutableStateOf<Set<String>>(emptySet())
     private var playingChannel: Channel? = null
     private var progressJob: Job? = null
     private var statsJob: Job? = null
@@ -95,8 +102,14 @@ class PlayerActivity : ComponentActivity() {
     private var bannerChannel by mutableStateOf<Channel?>(null)
     /** Compose-observable ContentType of the currently playing item; drives Skip Intro. */
     private var currentChannelType by mutableStateOf<ContentType?>(null)
-    private var bannerNowPlaying by mutableStateOf<String?>(null)
-    private var bannerNext by mutableStateOf<String?>(null)
+    private var bannerNow by mutableStateOf<nl.vanvrouwerff.iptv.data.db.ProgrammeEntity?>(null)
+    private var bannerNext by mutableStateOf<nl.vanvrouwerff.iptv.data.db.ProgrammeEntity?>(null)
+    private var buffering by mutableStateOf(false)
+    private var reconnecting by mutableStateOf(false)
+    private val extractors = DefaultExtractorsFactory()
+    private val splitPictures = mutableSetOf<String>()
+    private var pictureJob: Job? = null
+    private var stableJob: Job? = null
     private var bannerChannelNumber by mutableStateOf<Int?>(null)
     private var numericInput by mutableStateOf("")
     private var errorOverlay by mutableStateOf<ErrorState?>(null)
@@ -110,6 +123,15 @@ class PlayerActivity : ComponentActivity() {
     private var tracksSnapshot by mutableStateOf(TracksSnapshot())
     private var subtitleDelayMs by mutableStateOf(0L)
     private var displayedCues by mutableStateOf<List<Cue>>(emptyList())
+
+    private var sleepEndsAt = 0L
+    private var sleepRemainingMs by mutableStateOf(0L)
+    private var sleepChoice by mutableStateOf(0)
+    private var sleepJob: Job? = null
+    private var speed by mutableStateOf(1f)
+    private var tunneling = false
+    private var recentJob: Job? = null
+    private var nextUpFor: String? = null
 
     private var bannerJob: Job? = null
     private var numericJob: Job? = null
@@ -128,9 +150,9 @@ class PlayerActivity : ComponentActivity() {
     /**
      * Transient-error retry counter. IPTV streams routinely hiccup (SSL handshake stalls,
      * ghost DNS failures, upstream blips); a silent retry after a beat recovers most of
-     * them without the user ever seeing the error overlay. Reset on a successful play
-     * and on channel change so genuinely-dead streams still pop the overlay on the next
-     * hit rather than silently looping.
+     * them without the user ever seeing the error overlay. Reset on channel change and after
+     * [STABLE_PLAYBACK_MS] of uninterrupted playback — not on the first frame, because a
+     * stream that dies right after starting would then be retried forever.
      */
     private var autoRetryCount = 0
 
@@ -159,7 +181,7 @@ class PlayerActivity : ComponentActivity() {
     private class SeriesMeta(
         val seriesChannelId: String,
         val seriesName: String,
-        val seasonNumber: Int,
+        val seasonNumbers: IntArray?,
         val episodeNumbers: IntArray?,
         val coverUrls: Array<String>?,
         val durationsSecs: LongArray?,
@@ -171,6 +193,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        goImmersive()
 
         if (intent.getStringExtra(EXTRA_CHANNEL_ID) == null) { finish(); return }
 
@@ -183,12 +206,14 @@ class PlayerActivity : ComponentActivity() {
                         banner = bannerChannel?.let {
                             BannerInfo(
                                 channel = it,
-                                nowPlaying = bannerNowPlaying,
+                                now = bannerNow,
                                 next = bannerNext,
                                 channelNumber = bannerChannelNumber,
                             )
                         },
                         numericInput = numericInput,
+                        buffering = buffering && errorOverlay == null,
+                        reconnecting = reconnecting,
                         errorState = errorOverlay,
                         tracksOverlayVisible = tracksOverlayVisible,
                         tracksSnapshot = tracksSnapshot,
@@ -216,6 +241,11 @@ class PlayerActivity : ComponentActivity() {
                             hideControls()
                             startOver()
                         },
+                        onOpenChannelList = {
+                            hideControls()
+                            openChannelList()
+                        },
+                        onToggleFavorite = ::toggleFavorite,
                         onControlsInteraction = ::bumpControlsTimer,
                         subtitleDelayMs = subtitleDelayMs,
                         displayedCues = displayedCues,
@@ -240,7 +270,15 @@ class PlayerActivity : ComponentActivity() {
                         onSelectAudio = ::applyAudioSelection,
                         onSelectSubtitle = ::applySubtitleSelection,
                         onChangeSubtitleDelay = ::setSubtitleDelay,
-                        onRetryStream = ::retryCurrent,
+                        sleepRemainingMs = sleepRemainingMs,
+                        sleepChoice = sleepChoice,
+                        onSelectSleep = ::setSleepTimer,
+                        speed = speed.takeIf { currentChannelType != null && currentChannelType != ContentType.TV },
+                        onSelectSpeed = ::changeSpeed,
+                        onRetryStream = {
+                            autoRetryCount = 0
+                            retryCurrent()
+                        },
                         onSkipError = {
                             errorOverlay = null
                             channelStep(+1)
@@ -264,7 +302,20 @@ class PlayerActivity : ComponentActivity() {
             }
         }
 
+        lifecycleScope.launch {
+            dao.observeFavoriteIds(IptvApp.get().activeProfileId.value).collect { favoriteIds = it.toHashSet() }
+        }
         loadFromIntent(intent)
+    }
+
+    private fun toggleFavorite() {
+        bumpControlsTimer()
+        val channel = channels.getOrNull(currentIndex)?.takeIf { it.type == ContentType.TV } ?: return
+        val profileId = IptvApp.get().activeProfileId.value
+        val remove = channel.id in favoriteIds
+        lifecycleScope.launch {
+            if (remove) dao.removeFavorite(profileId, channel.id) else dao.addFavorite(profileId, channel.id)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -290,7 +341,7 @@ class PlayerActivity : ComponentActivity() {
             SeriesMeta(
                 seriesChannelId = seriesId,
                 seriesName = intent.getStringExtra(EXTRA_SERIES_NAME).orEmpty(),
-                seasonNumber = intent.getIntExtra(EXTRA_SERIES_SEASON, 0),
+                seasonNumbers = intent.getIntArrayExtra(EXTRA_SERIES_SEASONS),
                 episodeNumbers = intent.getIntArrayExtra(EXTRA_SERIES_EPISODE_NUMBERS),
                 coverUrls = intent.getStringArrayExtra(EXTRA_SERIES_EPISODE_COVERS),
                 durationsSecs = intent.getLongArrayExtra(EXTRA_SERIES_EPISODE_DURATIONS),
@@ -377,17 +428,13 @@ class PlayerActivity : ComponentActivity() {
         // Extractors factory with ALL the TS flags that matter for IPTV:
         //  - ENABLE_HDMV_DTS_AUDIO_STREAMS: treats stream_type 0x82/0x85/0x86 as DTS (many
         //    Xtream VOD MKV-over-TS streams use these).
-        //  - ALLOW_NON_IDR_KEYFRAMES + DETECT_ACCESS_UNITS: recover video/audio sync when
-        //    the broadcaster doesn't mark keyframes cleanly.
+        //  - ALLOW_NON_IDR_KEYFRAMES: recover video/audio sync when the broadcaster doesn't
+        //    mark keyframes cleanly.
+        //  - DETECT_ACCESS_UNITS only for channels that need it, see [watchForPicture].
         // Without these, AC-3 / DTS audio on MPEG-TS reports an empty sampleMimeType and
         // the audio renderer rejects it as unsupported → silent video, exactly what we saw
         // in logcat.
-        val extractorsFactory = DefaultExtractorsFactory()
-            .setTsExtractorFlags(
-                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
-                    DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS,
-            )
+        val extractorsFactory = extractors
         // OkHttp follows http→https / load-balancer redirects that DefaultHttpDataSource refuses.
         val dataSourceFactory = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(HttpClient.streaming))
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
@@ -430,14 +477,28 @@ class PlayerActivity : ComponentActivity() {
             }
         })
         p.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // Paused: let the screensaver take over, so a still frame can't burn in.
+                if (playWhenReady) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+
+            override fun onRenderedFirstFrame() {
+                pictureJob?.cancel()
+            }
+
             override fun onPlaybackStateChanged(state: Int) {
+                buffering = state == Player.STATE_BUFFERING
+                if (state != Player.STATE_READY) stableJob?.cancel()
                 when (state) {
                     Player.STATE_READY -> {
+                        reconnecting = false
                         measureFrameRate()
-                        // Stream is actually playing — any past transient errors are
-                        // water under the bridge, reset so the next real error gets the
-                        // full single-retry budget.
-                        autoRetryCount = 0
+                        stableJob?.cancel()
+                        stableJob = lifecycleScope.launch {
+                            delay(STABLE_PLAYBACK_MS)
+                            autoRetryCount = 0
+                        }
                     }
                     Player.STATE_ENDED -> {
                         val channel = channels.getOrNull(currentIndex) ?: return
@@ -446,13 +507,14 @@ class PlayerActivity : ComponentActivity() {
                                 // If the user dismissed the "Volgende aflevering"-overlay
                                 // they're done with the queue — respect that instead of
                                 // auto-advancing anyway.
-                                if (nextEpisodeCancelled) return
-                                if (currentIndex < channels.size - 1) {
-                                    channelStep(+1)
-                                }
+                                val done = nextEpisodeCancelled || sleepChoice == SleepTimer.AFTER_EPISODE
+                                if (!done && currentIndex < channels.size - 1) channelStep(+1) else finish()
                             }
                             ContentType.MOVIE -> if (liveReturn != null) returnToLive() else finish()
-                            ContentType.TV -> {}
+                            // Live never really ends: the provider closed the connection.
+                            ContentType.TV -> if (!scheduleRetry(channel, MAX_LIVE_RETRY)) {
+                                showError(channel, getString(R.string.player_err_live_ended), null)
+                            }
                         }
                     }
                 }
@@ -468,29 +530,25 @@ class PlayerActivity : ComponentActivity() {
                     }
                     return
                 }
-                val isTransient = code in
+                val httpStatus = error.httpStatus()
+                val isIo = code in
                     PlaybackException.ERROR_CODE_IO_UNSPECIFIED..
                     PlaybackException.ERROR_CODE_IO_NO_PERMISSION
-                if (isTransient && autoRetryCount < MAX_AUTO_RETRY) {
-                    autoRetryCount++
-                    Log.i(TAG, "transient IO error (${error.errorCodeName}); auto-retry $autoRetryCount")
-                    autoRetryJob?.cancel()
-                    autoRetryJob = lifecycleScope.launch {
-                        delay(AUTO_RETRY_DELAY_MS)
-                        // Channel might have changed during the wait (user hit CH+/-): skip
-                        // the retry in that case, the new channel's own prepare() is running.
-                        if (channels.getOrNull(currentIndex)?.id == channel?.id) retryCurrent()
-                    }
-                    return
+                val live = channel?.type == ContentType.TV
+                val budget = when {
+                    // The server said no; asking again rarely changes that.
+                    httpStatus != null && httpStatus in 400..499 -> 1
+                    isIo -> if (live) MAX_LIVE_RETRY else MAX_VOD_RETRY
+                    // Broadcast streams carry the odd corrupt packet; a fresh start skips past it.
+                    live -> 1
+                    else -> 0
                 }
+                Log.i(TAG, "playback error ${error.errorCodeName} http=$httpStatus attempt=$autoRetryCount/$budget")
+                if (channel != null && scheduleRetry(channel, budget)) return
                 // Fall through: pop a full-screen overlay rather than a Toast — on TV a
                 // 2-line toast in the corner is easy to miss, and the user then sits
                 // staring at a black screen wondering whether to touch anything.
-                errorOverlay = ErrorState(
-                    channelName = channel?.name.orEmpty(),
-                    message = error.message ?: error.errorCodeName,
-                    canSkip = channels.size > 1,
-                )
+                showError(channel, describeError(error, httpStatus), error.errorCodeName.removePrefix("ERROR_CODE_"))
             }
 
             override fun onCues(cueGroup: CueGroup) {
@@ -502,6 +560,7 @@ class PlayerActivity : ComponentActivity() {
                 synchronized(cueQueue) {
                     cueQueue.addLast(DelayedCue(pos, cueGroup.cues))
                 }
+                if (cueJob?.isActive != true) startCueLoop()
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -536,7 +595,6 @@ class PlayerActivity : ComponentActivity() {
         p.playWhenReady = true
         startProgressLoop()
         startStatsLoop()
-        startCueLoop()
         startNextEpisodeLoop()
     }
 
@@ -554,7 +612,7 @@ class PlayerActivity : ComponentActivity() {
                 delay(500L)
                 val p = player ?: continue
                 val channel = channels.getOrNull(currentIndex) ?: continue
-                if (channel.type != ContentType.SERIES || nextEpisodeCancelled) {
+                if (channel.type != ContentType.SERIES || nextEpisodeCancelled || sleepChoice == SleepTimer.AFTER_EPISODE) {
                     if (nextEpisodeInfo != null) nextEpisodeInfo = null
                     continue
                 }
@@ -587,9 +645,8 @@ class PlayerActivity : ComponentActivity() {
     private fun startCueLoop() {
         cueJob?.cancel()
         cueJob = lifecycleScope.launch {
-            while (isActive) {
+            while (isActive && subtitleDelayMs > 0L) {
                 delay(50L)
-                if (subtitleDelayMs <= 0L) continue
                 val pos = player?.currentPosition ?: continue
                 var latest: List<Cue>? = null
                 synchronized(cueQueue) {
@@ -607,6 +664,7 @@ class PlayerActivity : ComponentActivity() {
     private fun setSubtitleDelay(ms: Long) {
         val clamped = ms.coerceIn(0L, MAX_SUBTITLE_DELAY_MS)
         subtitleDelayMs = clamped
+        if (clamped > 0L && cueJob?.isActive != true) startCueLoop()
         if (clamped == 0L) {
             synchronized(cueQueue) { cueQueue.clear() }
             displayedCues = player?.currentCues?.cues.orEmpty()
@@ -629,6 +687,8 @@ class PlayerActivity : ComponentActivity() {
         // channel must not consume the budget for this new stream.
         autoRetryCount = 0
         autoRetryJob?.cancel()
+        stableJob?.cancel()
+        reconnecting = false
         // Reset the next-episode overlay state so a fresh episode starts the countdown
         // from scratch — without this, a user who dismissed the overlay on episode 3
         // would never see it on episode 4 (same activity instance, cancelled flag sticks).
@@ -641,7 +701,11 @@ class PlayerActivity : ComponentActivity() {
         frameRateProbe.reset()
         frameRateJob?.cancel()
         loadLiveProgramme(channel)
+        rememberRecent(channel)
         val p = player ?: return
+        p.setPlaybackSpeed(if (channel.type == ContentType.TV) 1f else speed)
+        applyTsFlags(channel)
+        watchForPicture(channel)
         if (resumeMs > 0L) {
             p.setMediaItem(MediaItem.fromUri(url), resumeMs)
         } else {
@@ -660,7 +724,7 @@ class PlayerActivity : ComponentActivity() {
                         episodeId = channel.id,
                         seriesChannelId = meta.seriesChannelId,
                         seriesName = meta.seriesName,
-                        seasonNumber = meta.seasonNumber,
+                        seasonNumber = meta.seasonNumbers?.getOrNull(index) ?: 0,
                         episodeNumber = meta.episodeNumbers?.getOrNull(index) ?: 0,
                         episodeTitle = channel.name,
                         streamUrl = url,
@@ -674,14 +738,69 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Only channels that stay on for a while; zapping past one doesn't count as watching. */
+    private fun rememberRecent(channel: Channel) {
+        recentJob?.cancel()
+        if (channel.type != ContentType.TV || Catchup.isCatchupId(channel.id)) return
+        val app = IptvApp.get()
+        val profileId = app.activeProfileId.value
+        recentJob = lifecycleScope.launch {
+            delay(RECENT_AFTER_MS)
+            while (player?.isPlaying != true) delay(1_000)
+            app.settings.pushRecentChannel(profileId, channel.id)
+        }
+    }
+
+    private fun applyTsFlags(channel: Channel) {
+        val base = DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+            DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS
+        extractors.setTsExtractorFlags(
+            if (channel.id in splitPictures) base or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS else base,
+        )
+    }
+
+    /**
+     * Some H.264 broadcasts leave out the markers between pictures; the player then knows there
+     * is video but never gets a frame. Those need DETECT_ACCESS_UNITS. It can't be on for
+     * everyone: on a normal broadcast it cuts every picture in two, which freezes or stutters
+     * some decoders. So start without, and switch over when no picture comes.
+     */
+    private fun watchForPicture(channel: Channel) {
+        pictureJob?.cancel()
+        if (channel.id in splitPictures) return
+        pictureJob = lifecycleScope.launch {
+            var waiting = 0
+            while (waiting < NO_PICTURE_CHECKS) {
+                delay(NO_PICTURE_STEP_MS)
+                val p = player ?: return@launch
+                val hasH264 = p.currentTracks.groups.any { g ->
+                    (0 until g.length).any { g.isTrackSelected(it) && g.getTrackFormat(it).sampleMimeType == MimeTypes.VIDEO_H264 }
+                }
+                waiting = if (hasH264 && p.playbackState == Player.STATE_BUFFERING) waiting + 1 else 0
+            }
+            if (playingChannel?.id != channel.id) return@launch
+            Log.i(TAG, "no picture yet, retrying with access unit detection")
+            splitPictures += channel.id
+            player?.stop()
+            retryCurrent()
+        }
+    }
+
     private fun loadLiveProgramme(channel: Channel) {
         liveProgrammeJob?.cancel()
         liveProgramme = null
+        liveNext = null
         val key = channel.epgChannelId
-        if (channel.type != ContentType.TV || channel.archiveDays <= 0 || key.isNullOrBlank()) return
+        if (channel.type != ContentType.TV || key.isNullOrBlank()) return
         liveProgrammeJob = lifecycleScope.launch {
-            val p = withContext(Dispatchers.IO) { dao.getNowPlayingFor(key, System.currentTimeMillis()) }
-            if (playingChannel?.id == channel.id) liveProgramme = p
+            while (playingChannel?.id == channel.id) {
+                val now = System.currentTimeMillis()
+                liveProgramme = withContext(Dispatchers.IO) { dao.getNowPlayingFor(key, now) }
+                liveNext = withContext(Dispatchers.IO) { dao.getNextProgrammeFor(key, now) }
+                // Look again when the next programme starts, or later if the guide has no answer yet.
+                val changesAt = liveProgramme?.stopMs ?: liveNext?.startMs ?: 0L
+                delay((changesAt - now).coerceAtLeast(PROGRAMME_RECHECK_MS))
+            }
         }
     }
 
@@ -709,8 +828,60 @@ class PlayerActivity : ComponentActivity() {
     private fun retryCurrent() {
         errorOverlay = null
         val p = player ?: return
+        val channel = channels.getOrNull(currentIndex)
+        channel?.let(::applyTsFlags)
+        // Live joins the broadcast afresh (also after it "ended"); films resume where they were.
+        if (channel?.type == ContentType.TV) channel.streamUrl?.let { p.setMediaItem(MediaItem.fromUri(it)) }
         p.prepare()
         p.playWhenReady = true
+    }
+
+    /** Quietly tries again with growing pauses. Returns false when [budget] is used up. */
+    private fun scheduleRetry(channel: Channel, budget: Int): Boolean {
+        if (autoRetryCount >= budget) {
+            reconnecting = false
+            return false
+        }
+        val wait = AUTO_RETRY_DELAY_MS shl autoRetryCount.coerceAtMost(3)
+        autoRetryCount++
+        reconnecting = true
+        autoRetryJob?.cancel()
+        autoRetryJob = lifecycleScope.launch {
+            delay(wait)
+            // The viewer may have zapped during the wait; the new channel is already loading.
+            if (playingChannel?.id == channel.id) retryCurrent()
+        }
+        return true
+    }
+
+    private fun showError(channel: Channel?, message: String, detail: String?) {
+        hideControls()
+        channelListVisible = false
+        tracksOverlayVisible = false
+        errorOverlay = ErrorState(
+            channelName = channel?.name.orEmpty(),
+            message = message,
+            detail = detail,
+            canSkip = channels.size > 1,
+        )
+    }
+
+    private fun PlaybackException.httpStatus(): Int? = generateSequence<Throwable>(this) { it.cause }
+        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+        .firstOrNull()?.responseCode
+
+    private fun describeError(error: PlaybackException, httpStatus: Int?): String {
+        if (httpStatus != null) {
+            val m = NetErrors.forStatus(httpStatus)
+            return if (m.arg != null) getString(m.res, m.arg) else getString(m.res)
+        }
+        return when (error.errorCode) {
+            in 2000..2999 -> NetErrors.describe(this, error.cause ?: error)
+            in 3000..3999 -> getString(R.string.player_err_format)
+            in 4000..4999 -> getString(R.string.player_err_decoder)
+            in 5000..5999 -> getString(R.string.player_err_audio)
+            else -> getString(R.string.error_generic)
+        }
     }
 
     /**
@@ -793,7 +964,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun saveCurrentProgress() {
-        val channel = channels.getOrNull(currentIndex) ?: return
+        // What the player holds, not what the list points at: those differ while switching.
+        val channel = playingChannel ?: return
         if (channel.type == ContentType.TV || Catchup.isCatchupId(channel.id)) return
         val p = player ?: return
         val pos = p.currentPosition
@@ -814,6 +986,10 @@ class PlayerActivity : ComponentActivity() {
                     updatedAt = System.currentTimeMillis(),
                 ),
             )
+            if (savePos == dur && channel.type == ContentType.SERIES && nextUpFor != channel.id) {
+                nextUpFor = channel.id
+                runCatching { IptvApp.get().nextUp.offerAfter(profileId, channel.id) }
+            }
         }
     }
 
@@ -982,7 +1158,7 @@ class PlayerActivity : ComponentActivity() {
         // Start empty so the banner pops immediately; the EPG lookup populates async and
         // the UI updates in-place. A single Room hit per zap is negligible next to the
         // player prepare() cost and gives the user a real "Nu:" line instead of stale.
-        bannerNowPlaying = null
+        bannerNow = null
         bannerNext = null
         bannerJob?.cancel()
         val epgKey = ch.epgChannelId
@@ -994,14 +1170,12 @@ class PlayerActivity : ComponentActivity() {
                 // Only push the update if the banner is still showing the same channel —
                 // otherwise a rapid CH+/CH- could stamp stale data on the new channel.
                 if (bannerChannel?.id == ch.id) {
-                    bannerNowPlaying = nowProgramme?.title
-                    bannerNext = nextProgramme?.title
+                    bannerNow = nowProgramme
+                    bannerNext = nextProgramme
                 }
             }
             delay(BANNER_MS)
             bannerChannel = null
-            bannerNowPlaying = null
-            bannerNext = null
         }
     }
 
@@ -1057,7 +1231,7 @@ class PlayerActivity : ComponentActivity() {
             val aspect = settings.playerAspect.first()
             val audio = settings.preferredAudioLanguage.first()
             val subtitles = settings.preferredSubtitleLanguage.first()
-            val tunneling = settings.hardwareAvSync.first()
+            tunneling = settings.hardwareAvSync.first()
             frameRateMatching = settings.frameRateMatching.first()
             aspectMode = runCatching { AspectMode.valueOf(aspect) }.getOrDefault(AspectMode.FIT)
             val builder = p.trackSelectionParameters.buildUpon()
@@ -1069,14 +1243,53 @@ class PlayerActivity : ComponentActivity() {
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                     .setPreferredTextLanguage(subtitles)
             }
-            (builder as? DefaultTrackSelector.Parameters.Builder)?.setTunnelingEnabled(tunneling)
+            (builder as? DefaultTrackSelector.Parameters.Builder)?.setTunnelingEnabled(tunneling && speed == 1f)
             if (player === p) p.trackSelectionParameters = builder.build()
         }
     }
 
+    private fun setSleepTimer(minutes: Int) {
+        sleepJob?.cancel()
+        player?.volume = 1f
+        sleepChoice = minutes
+        sleepRemainingMs = minutes.coerceAtLeast(0) * 60_000L
+        if (minutes <= 0) return
+        sleepEndsAt = SystemClock.elapsedRealtime() + sleepRemainingMs
+        sleepJob = lifecycleScope.launch {
+            while (true) {
+                delay(500)
+                val left = sleepEndsAt - SystemClock.elapsedRealtime()
+                sleepRemainingMs = left.coerceAtLeast(0L)
+                if (left <= 0) {
+                    player?.pause()
+                    finish()
+                    return@launch
+                }
+                player?.volume = SleepTimer.volume(left)
+            }
+        }
+    }
+
+    private fun changeSpeed(value: Float) {
+        speed = value
+        val p = player ?: return
+        p.setPlaybackSpeed(value)
+        // Tunneled audio plays at the decoder's own pace and ignores the speed.
+        val builder = p.trackSelectionParameters.buildUpon()
+        (builder as? DefaultTrackSelector.Parameters.Builder)?.setTunnelingEnabled(tunneling && value == 1f)
+        p.trackSelectionParameters = builder.build()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val isOk = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
+        if (isOk && sleepRemainingMs in 1..SleepTimer.NOTICE_MS) {
+            if (event.action == KeyEvent.ACTION_UP) setSleepTimer(0)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        // Numeric digits always enter the channel OSD — even when a panel is open; the user
-        // intent is clearly "go to this channel", so we close panels implicitly.
         if (IptvApp.get().reminders.due.value != null) {
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP,
@@ -1089,8 +1302,14 @@ class PlayerActivity : ComponentActivity() {
                 -> return super.onKeyDown(keyCode, event)
             }
         }
-        val digit = keyCode - KeyEvent.KEYCODE_0
-        if (digit in 0..9) {
+        val digit = when (keyCode) {
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> keyCode - KeyEvent.KEYCODE_0
+            in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> keyCode - KeyEvent.KEYCODE_NUMPAD_0
+            else -> -1
+        }
+        // Only live TV has channel numbers; during a series a stray digit would jump episodes.
+        if (digit >= 0 && channels.getOrNull(currentIndex)?.type != ContentType.TV) return true
+        if (digit >= 0) {
             channelListVisible = false
             tracksOverlayVisible = false
             statsOverlayVisible = false
@@ -1192,7 +1411,7 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_MEDIA_PAUSE,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                 togglePlayPause()
-                if (!isLive) showControls()
+                showControls()
                 true
             }
             KeyEvent.KEYCODE_CHANNEL_UP -> { channelStep(+1); true }
@@ -1234,6 +1453,7 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_SETTINGS,
             -> {
                 tracksOverlayVisible = !tracksOverlayVisible
+                channelListVisible = false
                 statsOverlayVisible = false
                 true
             }
@@ -1279,14 +1499,15 @@ class PlayerActivity : ComponentActivity() {
         controlsHideJob?.cancel()
         controlsHideJob = lifecycleScope.launch {
             delay(CONTROLS_TIMEOUT_MS)
-            while (player?.isPlaying == false) delay(CONTROLS_TIMEOUT_MS)
+            while (player?.playWhenReady == false) delay(CONTROLS_TIMEOUT_MS)
             hideControls()
         }
     }
 
     private fun togglePlayPause() {
         val p = player ?: return
-        if (p.isPlaying) p.pause() else p.play()
+        // playWhenReady, not isPlaying: while buffering, OK must still be able to pause.
+        if (p.playWhenReady && p.playbackState != Player.STATE_ENDED) p.pause() else p.play()
     }
 
     private fun seekBy(deltaMs: Long) {
@@ -1303,12 +1524,13 @@ class PlayerActivity : ComponentActivity() {
         val meta = seriesMeta
         val isSeries = current.type == ContentType.SERIES
         val episodeNumber = meta?.episodeNumbers?.getOrNull(currentIndex)
+        val seasonNumber = meta?.seasonNumbers?.getOrNull(currentIndex)
         val title = if (isSeries && meta != null && meta.seriesName.isNotBlank()) meta.seriesName else current.name
         val subtitle = when {
-            isSeries && meta != null && episodeNumber != null ->
-                "S${meta.seasonNumber}:A$episodeNumber \u00B7 ${current.name}"
+            isSeries && seasonNumber != null && episodeNumber != null ->
+                "S$seasonNumber:A$episodeNumber \u00B7 ${current.name}"
             isSeries -> current.name
-            else -> current.groupTitle?.let(DisplayNames::clean)
+            else -> current.groupTitle?.let(DisplayNames::category)
         }
         return ControlsUi(
             title = title,
@@ -1316,7 +1538,10 @@ class PlayerActivity : ComponentActivity() {
             isLive = current.type == ContentType.TV,
             hasNextEpisode = isSeries && currentIndex < channels.lastIndex,
             hasPreviousChannel = current.type == ContentType.TV && previousChannel != null,
-            canStartOver = current.type == ContentType.TV && liveProgramme != null,
+            canStartOver = current.type == ContentType.TV && current.archiveDays > 0 && liveProgramme != null,
+            isFavorite = current.id in favoriteIds,
+            live = if (current.type != ContentType.TV) null
+            else BannerInfo(current, liveProgramme, liveNext, numberById[current.id] ?: (currentIndex + 1)),
             focusToken = controlsFocusToken,
         )
     }
@@ -1387,6 +1612,13 @@ class PlayerActivity : ComponentActivity() {
         numericJob = null
         autoRetryJob?.cancel()
         autoRetryJob = null
+        stableJob?.cancel()
+        stableJob = null
+        pictureJob?.cancel()
+        recentJob?.cancel()
+        setSleepTimer(0)
+        buffering = false
+        reconnecting = false
         nextEpisodeJob?.cancel()
         nextEpisodeJob = null
         nextEpisodeInfo = null
@@ -1412,7 +1644,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_SERIES_CHANNEL_ID = "series_channel_id"
         const val EXTRA_SERIES_NAME = "series_name"
         const val EXTRA_SERIES_COVER = "series_cover"
-        const val EXTRA_SERIES_SEASON = "series_season"
+        const val EXTRA_SERIES_SEASONS = "series_seasons"
         const val EXTRA_SERIES_EPISODE_NUMBERS = "series_episode_numbers"
         const val EXTRA_SERIES_EPISODE_COVERS = "series_episode_covers"
         const val EXTRA_SERIES_EPISODE_DURATIONS = "series_episode_durations"
@@ -1424,15 +1656,21 @@ class PlayerActivity : ComponentActivity() {
         private const val PROGRESS_SAVE_INTERVAL_MS = 15_000L
         private const val STATS_INTERVAL_MS = 1_000L
         private const val FINISH_THRESHOLD_MS = 30_000L
-        /** How long the channel-info banner stays on screen after a zap. */
         private const val CONTROLS_TIMEOUT_MS = 5_000L
-        private const val BANNER_MS = 3_200L
+        /** How long the channel-info banner stays on screen after a zap. */
+        private const val BANNER_MS = 4_500L
+        private const val PROGRAMME_RECHECK_MS = 30_000L
         /** Idle time before a partially-typed channel number auto-commits. */
         private const val NUMERIC_COMMIT_MS = 1_500L
         private const val MAX_SUBTITLE_DELAY_MS = 10_000L
-        /** Silent-retry budget for transient IO errors before showing the overlay. */
-        private const val MAX_AUTO_RETRY = 1
-        private const val AUTO_RETRY_DELAY_MS = 1_500L
+        /** Silent-retry budgets before the error screen shows; pauses double from one second. */
+        private const val MAX_LIVE_RETRY = 4
+        private const val MAX_VOD_RETRY = 2
+        private const val AUTO_RETRY_DELAY_MS = 1_000L
+        private const val NO_PICTURE_STEP_MS = 1_000L
+        private const val NO_PICTURE_CHECKS = 6
+        private const val RECENT_AFTER_MS = 15_000L
+        private const val STABLE_PLAYBACK_MS = 10_000L
         /** Remaining-playback threshold that triggers the "Volgende aflevering"-overlay. */
         const val NEXT_EPISODE_WINDOW_MS: Long = 15_000L
         private const val TAG = "PlayerActivity"
@@ -1445,8 +1683,8 @@ enum class AspectMode { FIT, FILL, ZOOM }
 
 data class BannerInfo(
     val channel: Channel,
-    val nowPlaying: String?,
-    val next: String?,
+    val now: nl.vanvrouwerff.iptv.data.db.ProgrammeEntity?,
+    val next: nl.vanvrouwerff.iptv.data.db.ProgrammeEntity?,
     val channelNumber: Int?,
 )
 
@@ -1463,6 +1701,8 @@ data class NextEpisodeInfo(
 data class ErrorState(
     val channelName: String,
     val message: String,
+    /** Technical code for support, shown small. */
+    val detail: String?,
     val canSkip: Boolean,
 )
 

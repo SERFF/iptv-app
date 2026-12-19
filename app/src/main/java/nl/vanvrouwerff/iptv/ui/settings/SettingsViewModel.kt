@@ -22,7 +22,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 enum class SourceType { M3u, Xtream }
 
 data class SettingsUiState(
-    val type: SourceType = SourceType.M3u,
+    val type: SourceType = SourceType.Xtream,
     val m3uUrl: String = "",
     val host: String = "",
     val username: String = "",
@@ -36,6 +36,7 @@ data class SettingsUiState(
     val autoRefreshEnabled: Boolean = false,
     val autoRefreshHour: Int = 3,
     val trailersAutoplay: Boolean = true,
+    val startOnLastChannel: Boolean = false,
     val hardwareAvSync: Boolean = true,
     val frameRateMatching: Boolean = true,
     val parentalPinSet: Boolean = false,
@@ -46,6 +47,7 @@ data class SettingsUiState(
     val testResult: SourceTestResult? = null,
     /** Set when a phone just sent the form, so the screen can say so. */
     val filledFromPhone: Boolean = false,
+    val lastRefreshAtMs: Long = 0L,
 )
 
 /** Language choices offered for audio and subtitles, as ISO 639-1 codes ("" = no preference). */
@@ -86,9 +88,10 @@ class SettingsViewModel : ViewModel() {
                     autoRefreshEnabled = app.settings.autoRefreshEnabled.first(),
                     autoRefreshHour = app.settings.autoRefreshHour.first(),
                     trailersAutoplay = app.settings.trailersAutoplay.first(),
+                    startOnLastChannel = app.settings.startOnLastChannel.first(),
                     hardwareAvSync = app.settings.hardwareAvSync.first(),
                     frameRateMatching = app.settings.frameRateMatching.first(),
-                    parentalPinSet = app.settings.parentalPin.first().isNotEmpty(),
+                    parentalPinSet = app.settings.parentalPinSet.first(),
                     playerAspect = app.settings.playerAspect.first(),
                     audioLanguage = app.settings.preferredAudioLanguage.first(),
                     subtitleLanguage = app.settings.preferredSubtitleLanguage.first(),
@@ -100,6 +103,9 @@ class SettingsViewModel : ViewModel() {
                 .onEach { applyPhoneSubmission(it) }
                 .launchIn(viewModelScope)
         }
+        app.settings.lastRefreshSuccessAt
+            .onEach { ts -> _state.update { it.copy(lastRefreshAtMs = ts) } }
+            .launchIn(viewModelScope)
         app.refreshUseCase.refreshing
             .onEach { r -> _state.update { it.copy(refreshing = r) } }
             .launchIn(viewModelScope)
@@ -128,10 +134,10 @@ class SettingsViewModel : ViewModel() {
     }
 
     fun setType(type: SourceType) { _state.update { it.copy(type = type, validationError = null, testResult = null) } }
-    fun setM3uUrl(v: String) { _state.update { it.copy(m3uUrl = v, validationError = null) } }
-    fun setHost(v: String) { _state.update { it.copy(host = v, validationError = null) } }
-    fun setUsername(v: String) { _state.update { it.copy(username = v, validationError = null) } }
-    fun setPassword(v: String) { _state.update { it.copy(password = v, validationError = null) } }
+    fun setM3uUrl(v: String) { _state.update { it.copy(m3uUrl = v, validationError = null, testResult = null) } }
+    fun setHost(v: String) { _state.update { it.copy(host = v, validationError = null, testResult = null) } }
+    fun setUsername(v: String) { _state.update { it.copy(username = v, validationError = null, testResult = null) } }
+    fun setPassword(v: String) { _state.update { it.copy(password = v, validationError = null, testResult = null) } }
     fun setCategoryFilter(v: String) { _state.update { it.copy(categoryFilter = v) } }
 
     /** Validated source from the form fields, or null after setting a validation error. */
@@ -163,6 +169,11 @@ class SettingsViewModel : ViewModel() {
     fun setTrailersAutoplay(enabled: Boolean) {
         _state.update { it.copy(trailersAutoplay = enabled) }
         viewModelScope.launch { app.settings.setTrailersAutoplay(enabled) }
+    }
+
+    fun setStartOnLastChannel(enabled: Boolean) {
+        _state.update { it.copy(startOnLastChannel = enabled) }
+        viewModelScope.launch { app.settings.setStartOnLastChannel(enabled) }
     }
 
     fun setParentalPin(pin: String) {

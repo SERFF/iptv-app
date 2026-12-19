@@ -23,7 +23,8 @@ object Catchup {
     const val ID_PREFIX = "catchup:"
     private const val DAY_MS = 24L * 60 * 60 * 1000
 
-    @Volatile private var cachedZone: ZoneId? = null
+    /** Server time zone per host; only successful lookups are kept, so an outage is retried. */
+    private val zones = java.util.concurrent.ConcurrentHashMap<String, ZoneId>()
 
     /** True when [channel] keeps an archive that still covers a programme starting at [startMs]. */
     fun isAvailable(channel: Channel, startMs: Long, stopMs: Long, now: Long): Boolean =
@@ -66,7 +67,7 @@ object Catchup {
     }
 
     private suspend fun serverZone(source: SourceConfig.Xtream): ZoneId {
-        cachedZone?.let { return it }
+        zones[source.host]?.let { return it }
         val zone = withContext(Dispatchers.IO) {
             runCatching {
                 val url = "${source.host.trimEnd('/')}/player_api.php".toHttpUrlOrNull()!!.newBuilder()
@@ -79,8 +80,8 @@ object Catchup {
                     id?.let(ZoneId::of)
                 }
             }.getOrNull()
-        } ?: ZoneId.systemDefault()
-        cachedZone = zone
+        } ?: return ZoneId.systemDefault()
+        zones[source.host] = zone
         return zone
     }
 

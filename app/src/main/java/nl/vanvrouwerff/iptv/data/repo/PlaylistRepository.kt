@@ -1,6 +1,8 @@
 package nl.vanvrouwerff.iptv.data.repo
 
 import nl.vanvrouwerff.iptv.data.Channel
+import nl.vanvrouwerff.iptv.data.ContentType
+import nl.vanvrouwerff.iptv.data.epg.XmltvParser
 
 data class PlaylistSnapshot(
     val channels: List<Channel>,
@@ -9,6 +11,13 @@ data class PlaylistSnapshot(
     val etag: String? = null,
     val lastModified: String? = null,
     val notModified: Boolean = false,
+    /**
+     * Types whose download failed. Their rows stay in the database: a provider hiccup on the
+     * films endpoint must not wipe every film (and with it the "Nieuw" dates).
+     */
+    val failedTypes: Map<ContentType, Throwable> = emptyMap(),
+    /** False when the EPG feed broke off halfway; [programmes] is then merged, not replaced. */
+    val programmesComplete: Boolean = true,
 )
 
 /** What a running import has done so far, for the first-run loading screen. */
@@ -24,5 +33,5 @@ interface PlaylistRepository {
     ): PlaylistSnapshot
 
     /** Only the EPG, for channels whose key is in [epgKeys]; null when the source has none. */
-    suspend fun fetchProgrammes(epgKeys: Set<String>): List<nl.vanvrouwerff.iptv.data.db.ProgrammeEntity>? = null
+    suspend fun fetchProgrammes(epgKeys: Set<String>): XmltvParser.Result? = null
 }

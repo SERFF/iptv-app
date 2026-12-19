@@ -2,18 +2,36 @@ package nl.vanvrouwerff.iptv.data.xtream
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonTransformingSerializer
+
+/**
+ * PHP-based panels send `[]` instead of `{}` or `null` when an object is empty. Treat anything
+ * that isn't an object as an empty one, so a single episode without info can't fail the series.
+ */
+internal abstract class EmptyArrayAsObject<T : Any>(serializer: KSerializer<T>) :
+    JsonTransformingSerializer<T>(serializer) {
+    override fun transformDeserialize(element: JsonElement): JsonElement =
+        element as? JsonObject ?: JsonObject(emptyMap())
+}
+
+internal object LenientEpisodeInfo : EmptyArrayAsObject<XtreamEpisodeInfo>(XtreamEpisodeInfo.serializer())
+internal object LenientVodInfo : EmptyArrayAsObject<XtreamVodInfoMeta>(XtreamVodInfoMeta.serializer())
+internal object LenientVodMovieData : EmptyArrayAsObject<XtreamVodMovieData>(XtreamVodMovieData.serializer())
+internal object LenientSeriesInfo : EmptyArrayAsObject<XtreamSeriesInfoMeta>(XtreamSeriesInfoMeta.serializer())
 
 @Serializable
 data class XtreamCategory(
-    @SerialName("category_id") val categoryId: JsonElement,
-    @SerialName("category_name") val categoryName: String,
+    @SerialName("category_id") val categoryId: JsonElement? = null,
+    @SerialName("category_name") val categoryName: String = "",
 )
 
 @Serializable
 data class XtreamLiveStream(
-    @SerialName("stream_id") val streamId: JsonElement,
-    val name: String,
+    @SerialName("stream_id") val streamId: JsonElement? = null,
+    val name: String = "",
     @SerialName("stream_icon") val streamIcon: String? = null,
     @SerialName("epg_channel_id") val epgChannelId: String? = null,
     @SerialName("category_id") val categoryId: JsonElement? = null,
@@ -23,8 +41,8 @@ data class XtreamLiveStream(
 
 @Serializable
 data class XtreamVodStream(
-    @SerialName("stream_id") val streamId: JsonElement,
-    val name: String,
+    @SerialName("stream_id") val streamId: JsonElement? = null,
+    val name: String = "",
     @SerialName("stream_icon") val streamIcon: String? = null,
     @SerialName("category_id") val categoryId: JsonElement? = null,
     @SerialName("container_extension") val containerExtension: String? = null,
@@ -32,15 +50,15 @@ data class XtreamVodStream(
 
 @Serializable
 data class XtreamSeries(
-    @SerialName("series_id") val seriesId: JsonElement,
-    val name: String,
+    @SerialName("series_id") val seriesId: JsonElement? = null,
+    val name: String = "",
     val cover: String? = null,
     @SerialName("category_id") val categoryId: JsonElement? = null,
 )
 
 @Serializable
 data class XtreamSeriesInfoResponse(
-    val info: XtreamSeriesInfoMeta? = null,
+    @Serializable(with = LenientSeriesInfo::class) val info: XtreamSeriesInfoMeta? = null,
     val seasons: List<XtreamSeason> = emptyList(),
     // Providers return this either as `{"1": [...], "2": [...]}` (JsonObject) or as
     // `[]` when empty. Keep as JsonElement and decode per-season in the repo layer.
@@ -70,11 +88,11 @@ data class XtreamSeason(
 
 @Serializable
 data class XtreamEpisode(
-    val id: JsonElement,
+    val id: JsonElement? = null,
     @SerialName("episode_num") val episodeNum: JsonElement? = null,
     val title: String? = null,
     @SerialName("container_extension") val containerExtension: String? = null,
-    val info: XtreamEpisodeInfo? = null,
+    @Serializable(with = LenientEpisodeInfo::class) val info: XtreamEpisodeInfo? = null,
 )
 
 @Serializable
@@ -90,8 +108,9 @@ data class XtreamEpisodeInfo(
 
 @Serializable
 data class XtreamVodInfoResponse(
-    val info: XtreamVodInfoMeta? = null,
-    @SerialName("movie_data") val movieData: XtreamVodMovieData? = null,
+    @Serializable(with = LenientVodInfo::class) val info: XtreamVodInfoMeta? = null,
+    @SerialName("movie_data") @Serializable(with = LenientVodMovieData::class)
+    val movieData: XtreamVodMovieData? = null,
 )
 
 @Serializable

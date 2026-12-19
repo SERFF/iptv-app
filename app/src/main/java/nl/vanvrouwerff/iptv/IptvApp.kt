@@ -1,5 +1,7 @@
 package nl.vanvrouwerff.iptv
 
+import nl.vanvrouwerff.iptv.data.AdultContent
+import kotlinx.coroutines.flow.first
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -14,12 +16,16 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.db.IptvDatabase
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
+import nl.vanvrouwerff.iptv.data.remote.NetErrors
 import nl.vanvrouwerff.iptv.data.reminders.Reminders
 import nl.vanvrouwerff.iptv.data.repo.EpgRefreshWorker
 import nl.vanvrouwerff.iptv.data.repo.PlaylistRefreshScheduler
 import nl.vanvrouwerff.iptv.data.repo.PlaylistRefreshUseCase
+import nl.vanvrouwerff.iptv.data.series.NextUp
+import nl.vanvrouwerff.iptv.data.series.SeriesRepository
 import nl.vanvrouwerff.iptv.data.settings.SettingsStore
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbHeroPreloader
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbMovieDetailsRepository
@@ -37,10 +43,22 @@ class IptvApp : Application(), ImageLoaderFactory {
         PlaylistRefreshUseCase(
             settings = settings,
             dao = database.channelDao(),
+            describeError = { NetErrors.describe(this, it) },
+            describePartial = { types ->
+                getString(
+                    when {
+                        types.size > 1 -> R.string.refresh_partial_both
+                        ContentType.MOVIE in types -> R.string.refresh_partial_movies
+                        else -> R.string.refresh_partial_series
+                    },
+                )
+            },
             onCatalogueChanged = { tmdbMovieDetails.invalidateMovieIndex() },
         )
     }
-    val reminders: Reminders by lazy { Reminders(database.channelDao(), appScope) }
+    val seriesRepository: SeriesRepository by lazy { SeriesRepository(database.channelDao()) }
+    val nextUp: NextUp by lazy { NextUp(database.channelDao(), settings, seriesRepository) }
+    val reminders: Reminders by lazy { Reminders(database.channelDao(), appScope) { kidsMode.value } }
     val tmdbPopular: TmdbPopularRepository by lazy {
         TmdbPopularRepository(database.channelDao())
     }
@@ -76,6 +94,16 @@ class IptvApp : Application(), ImageLoaderFactory {
         combine(activeProfileId, database.profileDao().observeProfiles()) { id, profiles ->
             profiles.firstOrNull { it.id == id }?.isKids == true
         }.distinctUntilChanged().stateIn(appScope, SharingStarted.Eagerly, false)
+    }
+
+    /** The channel to open right after start-up, when the viewer asked for that and it still exists. */
+    suspend fun lastChannelToStartOn(): String? {
+        if (!settings.startOnLastChannel.first()) return null
+        val profileId = settings.activeProfileId.first()
+        val id = settings.recentChannelIds(profileId).first().firstOrNull() ?: return null
+        val channel = database.channelDao().getChannelById(id) ?: return null
+        val kids = database.profileDao().getProfile(profileId)?.isKids == true
+        return id.takeUnless { kids && AdultContent.isAdultCategory(channel.groupTitle) }
     }
 
     override fun onCreate() {

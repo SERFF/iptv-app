@@ -20,18 +20,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import nl.vanvrouwerff.iptv.IptvApp
 import nl.vanvrouwerff.iptv.R
+import nl.vanvrouwerff.iptv.ui.components.AppButton
+import nl.vanvrouwerff.iptv.ui.components.ButtonTone
+import nl.vanvrouwerff.iptv.ui.components.EnterTransition
+import nl.vanvrouwerff.iptv.ui.components.Motion
 import nl.vanvrouwerff.iptv.data.DisplayNames
 import nl.vanvrouwerff.iptv.data.db.ReminderEntity
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
@@ -46,14 +47,14 @@ fun ReminderHost(onWatch: (channelId: String) -> Unit) {
     val due by reminders.due.collectAsState()
     val reminder = due ?: return
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
-        ReminderPrompt(
+        EnterTransition(offsetY = 36.dp, durationMs = Motion.SLOW) { ReminderPrompt(
             reminder = reminder,
             onWatch = {
                 reminders.dismiss(reminder)
                 onWatch(reminder.channelId)
             },
             onDismiss = { reminders.dismiss(reminder) },
-        )
+        ) }
     }
 }
 
@@ -98,26 +99,14 @@ private fun ReminderPrompt(
         )
         Spacer(Modifier.height(16.dp))
         Row {
-            Button(
+            AppButton(
+                text = stringResource(R.string.reminder_watch),
                 onClick = onWatch,
+                tone = ButtonTone.Primary,
                 modifier = Modifier.focusRequester(watchFocus),
-                colors = ButtonDefaults.colors(
-                    containerColor = IptvPalette.Accent,
-                    contentColor = Color.White,
-                    focusedContainerColor = Color.White,
-                    focusedContentColor = IptvPalette.BackgroundDeep,
-                ),
-            ) { Text(stringResource(R.string.reminder_watch)) }
-            Spacer(Modifier.width(12.dp))
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.colors(
-                    containerColor = IptvPalette.SurfaceLift,
-                    contentColor = IptvPalette.TextPrimary,
-                    focusedContainerColor = Color.White,
-                    focusedContentColor = IptvPalette.BackgroundDeep,
-                ),
-            ) { Text(stringResource(R.string.reminder_close)) }
+            )
+            Spacer(Modifier.width(14.dp))
+            AppButton(text = stringResource(R.string.reminder_close), onClick = onDismiss)
         }
     }
 }

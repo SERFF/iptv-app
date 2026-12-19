@@ -1,8 +1,10 @@
 package nl.vanvrouwerff.iptv.player
 
+import nl.vanvrouwerff.iptv.ui.components.rememberClock
 import nl.vanvrouwerff.iptv.data.DisplayNames
 import android.view.ViewGroup
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,7 +41,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -60,7 +61,6 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import androidx.tv.foundation.lazy.list.TvLazyColumn
 import androidx.tv.foundation.lazy.list.items
-import androidx.tv.material3.Button
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -68,6 +68,26 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import nl.vanvrouwerff.iptv.R
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.text.style.TextAlign
+import androidx.tv.material3.Icon
+import nl.vanvrouwerff.iptv.data.ContentType
+import nl.vanvrouwerff.iptv.ui.components.AppButton
+import nl.vanvrouwerff.iptv.ui.components.ButtonTone
+import nl.vanvrouwerff.iptv.ui.components.Motion
+import nl.vanvrouwerff.iptv.ui.components.rememberLastNonNull
+import nl.vanvrouwerff.iptv.ui.theme.FocusStyle
+import nl.vanvrouwerff.iptv.ui.theme.tvFocus
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
 
 @OptIn(UnstableApi::class, ExperimentalTvMaterial3Api::class)
@@ -77,6 +97,8 @@ fun PlayerScreen(
     aspectMode: AspectMode,
     banner: BannerInfo?,
     numericInput: String,
+    buffering: Boolean,
+    reconnecting: Boolean,
     errorState: ErrorState?,
     tracksOverlayVisible: Boolean,
     tracksSnapshot: TracksSnapshot,
@@ -97,6 +119,8 @@ fun PlayerScreen(
     onNextEpisode: () -> Unit = {},
     onPreviousChannel: () -> Unit = {},
     onStartOver: () -> Unit = {},
+    onOpenChannelList: () -> Unit = {},
+    onToggleFavorite: () -> Unit = {},
     onControlsInteraction: () -> Unit = {},
     onSelectChannelGroup: (Int) -> Unit = {},
     onZapFromList: (ChannelGroup, nl.vanvrouwerff.iptv.data.Channel) -> Unit = { _, _ -> },
@@ -105,6 +129,13 @@ fun PlayerScreen(
     onSelectAudio: (trackIndex: Int, groupIndex: Int) -> Unit,
     onSelectSubtitle: (trackIndex: Int?, groupIndex: Int?) -> Unit,
     onChangeSubtitleDelay: (Long) -> Unit,
+    sleepRemainingMs: Long = 0L,
+    /** The running choice from [SleepTimer.CHOICES_MINUTES], or [SleepTimer.AFTER_EPISODE]. */
+    sleepChoice: Int = 0,
+    onSelectSleep: (minutes: Int) -> Unit = {},
+    /** Null for live TV, which has no speed to choose. */
+    speed: Float? = null,
+    onSelectSpeed: (Float) -> Unit = {},
     onRetryStream: () -> Unit,
     onSkipError: () -> Unit,
     onExitOnError: () -> Unit,
@@ -112,6 +143,14 @@ fun PlayerScreen(
     onCancelNextEpisode: () -> Unit,
 ) {
     var playerViewHandle by remember { mutableStateOf<PlayerView?>(null) }
+    // Kept after they are cleared, so each overlay fades out with its content still in it.
+    val shownBanner = rememberLastNonNull(banner)
+    val shownStats = rememberLastNonNull(statsSnapshot)
+    val shownControls = rememberLastNonNull(controls)
+    val shownChannelList = rememberLastNonNull(channelList)
+    val shownError = rememberLastNonNull(errorState)
+    val shownNextEpisode = rememberLastNonNull(nextEpisode)
+    val shownNumber = rememberLastNonNull(numericInput.ifEmpty { null })
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -122,13 +161,8 @@ fun PlayerScreen(
                 PlayerView(ctx).apply {
                     // Our own Compose controls (PlayerControlsOverlay) replace Media3's.
                     useController = false
-                    controllerAutoShow = false
-                    // Give the controller a few seconds before it auto-hides on pause;
-                    // under D-pad navigation that's more forgiving than the 3s default.
-                    controllerShowTimeoutMs = 5_000
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                    setShowSubtitleButton(true)
-                    setShowShuffleButton(false)
+                    // So does our own loading indicator.
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     // We render subtitles ourselves (see the SubtitleView below) so we can
                     // apply a user-controlled delay. Hide Media3's internal SubtitleView so
                     // cues aren't drawn twice.
@@ -145,20 +179,6 @@ fun PlayerScreen(
                     )
                     resizeMode = aspectResizeMode(aspectMode)
                     player = playerProvider()
-                    // Style the default timebar to match the app's red accent and replace
-                    // the auto-derived keyTimeIncrement — on a 2h movie Media3 defaults to
-                    // duration/20 (≈ 6 min) per DPAD press which makes fine scrubbing
-                    // impossible. 10s per press + holding accelerates naturally via
-                    // repeated key events.
-                    findViewById<androidx.media3.ui.DefaultTimeBar>(
-                        androidx.media3.ui.R.id.exo_progress,
-                    )?.apply {
-                        setKeyTimeIncrement(10_000L)
-                        setPlayedColor(IptvPalette.Accent.toArgb())
-                        setScrubberColor(IptvPalette.Accent.toArgb())
-                        setBufferedColor(IptvPalette.AccentSoft.copy(alpha = 0.55f).toArgb())
-                        setUnplayedColor(Color.White.copy(alpha = 0.28f).toArgb())
-                    }
                     playerViewHandle = this
                     onPlayerViewReady(this)
                 }
@@ -202,12 +222,12 @@ fun PlayerScreen(
 
         // Top-left: channel info banner.
         AnimatedVisibility(
-            visible = banner != null && channelList == null,
+            visible = banner != null && channelList == null && controls == null,
             enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 3 },
             exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { -it / 3 },
             modifier = Modifier.align(Alignment.TopStart),
         ) {
-            banner?.let { InfoBanner(it) }
+            shownBanner?.let { InfoBanner(it) }
         }
 
         // Top-right clock — shown whenever any chrome is up (controller or banner) and no
@@ -234,7 +254,7 @@ fun PlayerScreen(
             exit = fadeOut(tween(180)),
             modifier = Modifier.align(Alignment.TopEnd),
         ) {
-            NumericOsd(numericInput)
+            NumericOsd(shownNumber.orEmpty())
         }
 
         // Stats overlay — top-right under the numeric OSD when visible.
@@ -244,7 +264,7 @@ fun PlayerScreen(
             exit = fadeOut(tween(200)),
             modifier = Modifier.align(Alignment.TopEnd),
         ) {
-            statsSnapshot?.let { StatsOverlay(it) }
+            shownStats?.let { StatsOverlay(it) }
         }
 
         // Playback controls (VOD: timebar + actions, live: actions).
@@ -254,7 +274,7 @@ fun PlayerScreen(
             exit = fadeOut(tween(220)),
             modifier = Modifier.fillMaxSize(),
         ) {
-            controls?.let { ui ->
+            shownControls?.let { ui ->
                 PlayerControlsOverlay(
                     ui = ui,
                     playerProvider = playerProvider,
@@ -265,6 +285,8 @@ fun PlayerScreen(
                     onNextEpisode = onNextEpisode,
                     onPreviousChannel = onPreviousChannel,
                     onStartOver = onStartOver,
+                    onOpenChannelList = onOpenChannelList,
+                    onToggleFavorite = onToggleFavorite,
                     onInteraction = onControlsInteraction,
                 )
             }
@@ -273,11 +295,11 @@ fun PlayerScreen(
         // Live-TV channel list — left-hand side, full height.
         AnimatedVisibility(
             visible = channelList != null,
-            enter = fadeIn(tween(160)),
-            exit = fadeOut(tween(180)),
+            enter = fadeIn(tween(Motion.QUICK)) + slideInHorizontally(tween(Motion.STANDARD, easing = Motion.Enter)) { -it / 3 },
+            exit = fadeOut(tween(Motion.QUICK)) + slideOutHorizontally(tween(Motion.STANDARD)) { -it / 3 },
             modifier = Modifier.align(Alignment.CenterStart),
         ) {
-            channelList?.let { ui ->
+            shownChannelList?.let { ui ->
                 ChannelListOverlay(
                     groups = ui.groups,
                     groupIndex = ui.groupIndex,
@@ -293,8 +315,8 @@ fun PlayerScreen(
         // Tracks panel — right-hand side, vertically centred.
         AnimatedVisibility(
             visible = tracksOverlayVisible,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(200)),
+            enter = fadeIn(tween(Motion.QUICK)) + slideInHorizontally(tween(Motion.STANDARD, easing = Motion.Enter)) { it / 3 },
+            exit = fadeOut(tween(Motion.QUICK)) + slideOutHorizontally(tween(Motion.STANDARD)) { it / 3 },
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             TracksOverlay(
@@ -305,7 +327,41 @@ fun PlayerScreen(
                 onSelectSubtitle = onSelectSubtitle,
                 onSelectAspect = onSelectAspect,
                 onChangeSubtitleDelay = onChangeSubtitleDelay,
+                sleepRemainingMs = sleepRemainingMs,
+                sleepChoice = sleepChoice,
+                isSeriesEpisode = isSeriesEpisode,
+                onSelectSleep = onSelectSleep,
+                speed = speed,
+                onSelectSpeed = onSelectSpeed,
             )
+        }
+
+        AnimatedVisibility(
+            visible = sleepRemainingMs in 1..SleepTimer.NOTICE_MS,
+            enter = fadeIn(tween(Motion.STANDARD)) + slideInVertically(tween(Motion.STANDARD, easing = Motion.Enter)) { -it },
+            exit = fadeOut(tween(Motion.QUICK)),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Text(
+                text = stringResource(R.string.player_sleep_soon, (sleepRemainingMs / 1000).toInt()),
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+                modifier = Modifier
+                    .padding(top = 28.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(IptvPalette.BackgroundDeep.copy(alpha = 0.9f))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+        }
+
+        // Waiting for the stream. Appears with a delay: a quick zap shouldn't flash a spinner.
+        AnimatedVisibility(
+            visible = (buffering || reconnecting) && errorState == null,
+            enter = fadeIn(tween(Motion.STANDARD, delayMillis = 450)),
+            exit = fadeOut(tween(Motion.QUICK)),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            LoadingIndicator(reconnecting)
         }
 
         // Error overlay eats the full screen and grabs focus so the user can recover.
@@ -315,7 +371,7 @@ fun PlayerScreen(
             exit = fadeOut(tween(220)),
             modifier = Modifier.fillMaxSize(),
         ) {
-            errorState?.let {
+            shownError?.let {
                 ErrorOverlay(
                     state = it,
                     onRetry = onRetryStream,
@@ -328,13 +384,19 @@ fun PlayerScreen(
         // "Volgende aflevering" countdown overlay — bottom-right when the current series
         // episode is about to end and the queue has another episode waiting. Does not
         // block focus (keeps it on the player controller) so the user can still scrub.
+        // Above the timebar while the controls are up, so neither hides the other.
+        val nextEpisodeLift by animateDpAsState(
+            if (controls != null) 116.dp else 0.dp,
+            tween(Motion.STANDARD, easing = Motion.Enter),
+            label = "nextEpisodeLift",
+        )
         AnimatedVisibility(
             visible = nextEpisode != null && errorState == null,
             enter = fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 4 },
             exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { it / 4 },
-            modifier = Modifier.align(Alignment.BottomEnd),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = nextEpisodeLift),
         ) {
-            nextEpisode?.let {
+            shownNextEpisode?.let {
                 NextEpisodeOverlay(
                     info = it,
                     onPlayNow = onPlayNextEpisodeNow,
@@ -343,18 +405,16 @@ fun PlayerScreen(
             }
         }
 
-        // Skip Intro — pure time-heuristic: visible during the first 90s of any series
-        // episode, hidden afterwards. No ML, just a sensible default cutoff for the
-        // intro/recap window most shows use. Auto-fades after the user has had ~12s to
-        // notice it so the bare-button mode doesn't obstruct the bottom-right action area.
+        // Skip Intro — pure time-heuristic: offered at the start of any series episode and
+        // gone after SKIP_INTRO_OFFER_MS, so it doesn't sit over the picture (and hold the
+        // D-pad focus) for a minute and a half.
         // Keyed on the playing item so the position poll and "dismissed" flag reset when
         // the player auto-advances to the next episode.
         key(currentItemId) {
             SkipIntroOverlay(
                 playerProvider = playerProvider,
                 isSeriesEpisode = isSeriesEpisode,
-                errorVisible = errorState != null,
-                nextEpisodeVisible = nextEpisode != null,
+                suppressed = errorState != null || nextEpisode != null || controls != null || tracksOverlayVisible,
                 onHidden = { playerViewHandle?.requestFocus() },
                 modifier = Modifier.align(Alignment.BottomEnd),
             )
@@ -367,8 +427,7 @@ fun PlayerScreen(
 private fun SkipIntroOverlay(
     playerProvider: () -> ExoPlayer?,
     isSeriesEpisode: Boolean,
-    errorVisible: Boolean,
-    nextEpisodeVisible: Boolean,
+    suppressed: Boolean,
     onHidden: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -383,9 +442,15 @@ private fun SkipIntroOverlay(
         }
     }
     var manuallyDismissed by remember { mutableStateOf(false) }
+    val started = positionMs > 0L
+    LaunchedEffect(started) {
+        if (started) {
+            kotlinx.coroutines.delay(SKIP_INTRO_OFFER_MS)
+            manuallyDismissed = true
+        }
+    }
 
-    val visible = !errorVisible &&
-        !nextEpisodeVisible &&
+    val visible = !suppressed &&
         !manuallyDismissed &&
         positionMs in 1L until SKIP_INTRO_WINDOW_MS
     val skipFocus = remember { FocusRequester() }
@@ -397,7 +462,7 @@ private fun SkipIntroOverlay(
             runCatching { skipFocus.requestFocus() }
         } else if (wasVisible) {
             wasVisible = false
-            onHidden()
+            if (!suppressed) onHidden()
         }
     }
 
@@ -407,28 +472,44 @@ private fun SkipIntroOverlay(
         exit = fadeOut(tween(220)),
         modifier = modifier.padding(end = 48.dp, bottom = 110.dp),
     ) {
-        androidx.tv.material3.Button(
+        AppButton(
+            text = stringResource(R.string.player_skip_intro),
+            icon = Icons.Filled.FastForward,
+            tone = ButtonTone.OnMedia,
             onClick = {
                 playerProvider()?.seekTo(SKIP_INTRO_WINDOW_MS)
                 manuallyDismissed = true
             },
             modifier = Modifier.focusRequester(skipFocus),
-            colors = androidx.tv.material3.ButtonDefaults.colors(
-                containerColor = IptvPalette.SurfaceElevated.copy(alpha = 0.85f),
-                contentColor = androidx.compose.ui.graphics.Color.White,
-                focusedContainerColor = IptvPalette.Accent,
-                focusedContentColor = androidx.compose.ui.graphics.Color.White,
-            ),
-        ) {
-            androidx.tv.material3.Text(
-                text = stringResource(R.string.player_skip_intro),
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-            )
-        }
+        )
     }
 }
 
 private const val SKIP_INTRO_WINDOW_MS: Long = 90_000L
+private const val SKIP_INTRO_OFFER_MS: Long = 12_000L
+
+@Composable
+private fun LoadingIndicator(reconnecting: Boolean) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(52.dp),
+            color = Color.White,
+            trackColor = Color.White.copy(alpha = 0.18f),
+            strokeWidth = 4.dp,
+        )
+        if (reconnecting) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.player_reconnecting),
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                modifier = Modifier
+                    .background(IptvPalette.BackgroundDeep.copy(alpha = 0.8f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -467,7 +548,21 @@ private fun NextEpisodeOverlay(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(10.dp))
+        val countdown = animateFloatAsState(
+            targetValue = (info.secondsRemaining * 1000f / PlayerActivity.NEXT_EPISODE_WINDOW_MS).coerceIn(0f, 1f),
+            animationSpec = tween(1_000, easing = LinearEasing),
+            label = "next-episode",
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color.White.copy(alpha = 0.2f))
+                .drawBehind { drawRect(IptvPalette.Accent, size = size.copy(width = size.width * countdown.value)) },
+        )
+        Spacer(Modifier.height(8.dp))
         Text(
             text = stringResource(R.string.player_next_episode_in, info.secondsRemaining),
             style = MaterialTheme.typography.labelMedium.copy(
@@ -476,21 +571,13 @@ private fun NextEpisodeOverlay(
         )
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+            AppButton(
+                text = stringResource(R.string.player_next_episode_now),
                 onClick = onPlayNow,
+                tone = ButtonTone.Primary,
                 modifier = Modifier.focusRequester(focus),
-            ) {
-                Text(
-                    stringResource(R.string.player_next_episode_now),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-            Button(onClick = onCancel) {
-                Text(
-                    stringResource(R.string.player_next_episode_cancel),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
+            )
+            AppButton(text = stringResource(R.string.player_next_episode_cancel), onClick = onCancel)
         }
     }
 }
@@ -502,95 +589,115 @@ private fun aspectResizeMode(mode: AspectMode): Int = when (mode) {
     AspectMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun InfoBanner(banner: BannerInfo) {
+internal fun InfoBanner(banner: BannerInfo, modifier: Modifier = Modifier) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .padding(horizontal = 48.dp, vertical = 32.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(IptvPalette.BackgroundDeep.copy(alpha = 0.82f))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .clip(RoundedCornerShape(18.dp))
+            .background(IptvPalette.BackgroundDeep.copy(alpha = 0.88f))
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (banner.channel.logoUrl != null) {
             AsyncImage(
                 model = banner.channel.logoUrl,
-                contentDescription = banner.channel.name,
+                contentDescription = null,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.size(width = 64.dp, height = 48.dp).padding(end = 12.dp),
+                modifier = Modifier.size(width = 84.dp, height = 56.dp),
             )
+            Spacer(Modifier.width(16.dp))
         }
-        Column {
+        Column(modifier = Modifier.width(380.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                banner.channelNumber?.let { n ->
+                // Numbers belong to channels; on a film "001" means nothing.
+                banner.channelNumber?.takeIf { banner.channel.type == ContentType.TV }?.let { n ->
                     Text(
-                        text = "%03d".format(n),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            color = IptvPalette.Accent,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 2.sp,
-                        ),
+                        text = n.toString(),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = IptvPalette.AccentSoft,
                         modifier = Modifier.padding(end = 10.dp),
                     )
                 }
                 Text(
                     text = banner.channel.name,
-                    style = MaterialTheme.typography.titleMedium.copy(
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = IptvPalette.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val now = banner.now
+            if (now != null) {
+                Spacer(Modifier.height(4.dp))
+                Row {
+                    Text(
+                        text = now.title,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = IptvPalette.TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.width(320.dp),
-                )
-            }
-            // Prefer EPG "Nu:" / "Straks:" lines over the static group-title when we have
-            // EPG data — they're the question the user actually cares about on a zap.
-            val fallback = banner.channel.groupTitle?.let(DisplayNames::clean)
-            val nowLine = banner.nowPlaying?.let { stringResource(R.string.player_banner_now, it) } ?: fallback
-            if (!nowLine.isNullOrBlank()) {
-                Text(
-                    text = nowLine,
-                    style = MaterialTheme.typography.labelMedium.copy(
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "${formatTime(now.startMs)} – ${formatTime(now.stopMs)}",
+                        style = MaterialTheme.typography.labelLarge,
                         color = IptvPalette.TextSecondary,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.width(320.dp),
-                )
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                val fraction = remember(now) {
+                    val span = (now.stopMs - now.startMs).coerceAtLeast(1L)
+                    ((System.currentTimeMillis() - now.startMs).toFloat() / span).coerceIn(0f, 1f)
+                }
+                ProgressLine(fraction)
+            } else {
+                banner.channel.groupTitle?.let(DisplayNames::category)?.takeIf { it.isNotBlank() }?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = IptvPalette.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            if (!banner.next.isNullOrBlank()) {
+            banner.next?.let { next ->
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = stringResource(R.string.player_banner_next, banner.next),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = IptvPalette.TextTertiary,
-                    ),
+                    text = stringResource(R.string.player_banner_next_at, formatTime(next.startMs), next.title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = IptvPalette.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.width(320.dp),
                 )
             }
         }
     }
 }
 
+/** Thin progress line, filled from the left on first show. */
+@Composable
+internal fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
+    val grow = remember { Animatable(0f) }
+    LaunchedEffect(fraction) { grow.animateTo(fraction, tween(Motion.SLOW, easing = Motion.Enter)) }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(3.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(Color.White.copy(alpha = 0.18f))
+            .drawBehind { drawRect(IptvPalette.Accent, size = size.copy(width = size.width * grow.value)) },
+    )
+}
+
+private fun formatTime(ms: Long): String =
+    java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ms))
+
 @Composable
 private fun ClockOverlay() {
-    // Re-evaluate once a minute; wall-clock tick-every-second would burn recompositions
-    // for a label no one is staring at. Producer re-emits on minute boundaries.
-    val time = remember { androidx.compose.runtime.mutableStateOf(formatNowHhMm()) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        while (true) {
-            time.value = formatNowHhMm()
-            val now = java.util.Calendar.getInstance()
-            val secondsIntoMinute = now.get(java.util.Calendar.SECOND)
-            val millis = now.get(java.util.Calendar.MILLISECOND)
-            val sleepMs = ((60 - secondsIntoMinute) * 1000L - millis).coerceAtLeast(1000L)
-            kotlinx.coroutines.delay(sleepMs)
-        }
-    }
+    val time = rememberClock()
     Box(
         modifier = Modifier
             .padding(horizontal = 48.dp, vertical = 32.dp)
@@ -607,13 +714,6 @@ private fun ClockOverlay() {
             ),
         )
     }
-}
-
-private fun formatNowHhMm(): String {
-    val cal = java.util.Calendar.getInstance()
-    val h = cal.get(java.util.Calendar.HOUR_OF_DAY)
-    val m = cal.get(java.util.Calendar.MINUTE)
-    return "%02d:%02d".format(h, m)
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -692,172 +792,164 @@ private fun TracksOverlay(
     onSelectSubtitle: (trackIndex: Int?, groupIndex: Int?) -> Unit,
     onSelectAspect: (AspectMode) -> Unit,
     onChangeSubtitleDelay: (Long) -> Unit,
+    sleepRemainingMs: Long,
+    sleepChoice: Int,
+    isSeriesEpisode: Boolean,
+    onSelectSleep: (Int) -> Unit,
+    speed: Float?,
+    onSelectSpeed: (Float) -> Unit,
 ) {
-    val firstChipFocus = remember { FocusRequester() }
+    val firstFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         // Pull focus into the panel as soon as it appears; without this DPAD events
         // never reach the subtitle / audio rows — they fall through to the Activity.
-        runCatching { firstChipFocus.requestFocus() }
+        androidx.compose.runtime.withFrameNanos { }
+        runCatching { firstFocus.requestFocus() }
     }
-    Column(
+    val audioRows = remember(snapshot) {
+        snapshot.audioGroups.flatMapIndexed { gi, group ->
+            group.formats.mapIndexed { ti, fmt ->
+                TrackRowData(
+                    key = "a-$gi-$ti",
+                    label = trackName(fmt.language, fmt.label),
+                    sublabel = listOfNotNull(codecName(fmt.sampleMimeType), channelLayout(fmt.channelCount)).joinToString(" · "),
+                    selected = group.selectedIndex == ti,
+                    onClick = { onSelectAudio(ti, gi) },
+                )
+            }
+        }
+    }
+    val subtitleRows = remember(snapshot) {
+        snapshot.subtitleGroups.flatMapIndexed { gi, group ->
+            group.formats.mapIndexed { ti, fmt ->
+                TrackRowData(
+                    key = "s-$gi-$ti",
+                    label = trackName(fmt.language, fmt.label),
+                    sublabel = fmt.label?.takeIf { fmt.language != null }.orEmpty(),
+                    selected = group.selectedIndex == ti,
+                    onClick = { onSelectSubtitle(ti, gi) },
+                )
+            }
+        }
+    }
+    // One scrolling list: separate fixed-height lists pushed the delay slider off a 540dp screen.
+    TvLazyColumn(
         modifier = Modifier
-            .padding(horizontal = 32.dp, vertical = 32.dp)
-            .width(360.dp)
+            .width(400.dp)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(18.dp))
-            .background(IptvPalette.BackgroundDeep.copy(alpha = 0.92f))
-            .padding(16.dp),
+            .background(IptvPalette.BackgroundDeep.copy(alpha = 0.94f)),
+        contentPadding = PaddingValues(start = 24.dp, end = 32.dp, top = 28.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Aspect ratio quick-toggle — top block because it's the one control users hit most.
-        Text(
-            text = stringResource(R.string.player_aspect_title).uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                color = IptvPalette.Accent,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp,
-            ),
-        )
-        Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AspectChip(
-                R.string.player_aspect_fit,
-                AspectMode.FIT,
-                aspectMode,
-                onSelectAspect,
-                modifier = Modifier.focusRequester(firstChipFocus),
+        item(key = "h-sub") { PanelHeading(stringResource(R.string.player_subtitle_title), first = true) }
+        item(key = "s-off") {
+            TrackRow(
+                TrackRowData(
+                    key = "s-off",
+                    label = stringResource(R.string.player_subtitle_off),
+                    sublabel = if (subtitleRows.isEmpty()) stringResource(R.string.player_subtitle_empty) else "",
+                    selected = !snapshot.subtitlesEnabled,
+                    onClick = { onSelectSubtitle(null, null) },
+                ),
+                modifier = Modifier.focusRequester(firstFocus),
             )
-            AspectChip(R.string.player_aspect_fill, AspectMode.FILL, aspectMode, onSelectAspect)
-            AspectChip(R.string.player_aspect_zoom, AspectMode.ZOOM, aspectMode, onSelectAspect)
         }
-
-        Spacer(Modifier.height(16.dp))
-
-        Text(
-            text = stringResource(R.string.player_audio_title).uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                color = IptvPalette.Accent,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp,
-            ),
-        )
-        Spacer(Modifier.height(6.dp))
-        val audioRows = remember(snapshot) {
-            snapshot.audioGroups.flatMapIndexed { gi, group ->
-                group.formats.mapIndexed { ti, fmt ->
-                    TrackRowData(
-                        key = "a-$gi-$ti",
-                        label = fmt.language ?: fmt.label ?: "Audio",
-                        sublabel = listOfNotNull(fmt.codecs, fmt.channelCount.takeIf { it > 0 }?.let { "${it}ch" })
-                            .joinToString(" · "),
-                        selected = group.selectedIndex == ti,
-                        onClick = { onSelectAudio(ti, gi) },
-                    )
-                }
-            }
+        items(subtitleRows, key = { it.key }) { TrackRow(it) }
+        if (subtitleRows.isNotEmpty()) {
+            item(key = "s-delay") { SubtitleDelaySlider(valueMs = subtitleDelayMs, onChange = onChangeSubtitleDelay) }
         }
+        item(key = "h-audio") { PanelHeading(stringResource(R.string.player_audio_title)) }
         if (audioRows.isEmpty()) {
-            EmptyTrackHint(stringResource(R.string.player_audio_empty))
+            item(key = "a-none") { EmptyTrackHint(stringResource(R.string.player_audio_empty)) }
         } else {
-            TvLazyColumn(
-                modifier = Modifier.fillMaxWidth().height(140.dp),
-                contentPadding = PaddingValues(vertical = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                items(audioRows, key = { it.key }) { row -> TrackRow(row) }
-            }
+            items(audioRows, key = { it.key }) { TrackRow(it) }
         }
-
-        Spacer(Modifier.height(16.dp))
-
-        Text(
-            text = stringResource(R.string.player_subtitle_title).uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                color = IptvPalette.Accent,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp,
-            ),
-        )
-        Spacer(Modifier.height(6.dp))
-        val subRows = remember(snapshot) {
-            val off = TrackRowData(
-                key = "__off__",
-                label = "",
-                sublabel = "",
-                selected = !snapshot.subtitlesEnabled,
-                onClick = { onSelectSubtitle(null, null) },
-                offRow = true,
-            )
-            listOf(off) + snapshot.subtitleGroups.flatMapIndexed { gi, group ->
-                group.formats.mapIndexed { ti, fmt ->
-                    TrackRowData(
-                        key = "s-$gi-$ti",
-                        label = fmt.language ?: fmt.label ?: "Ondertitel",
-                        sublabel = fmt.codecs.orEmpty(),
-                        selected = group.selectedIndex == ti,
-                        onClick = { onSelectSubtitle(ti, gi) },
-                    )
+        item(key = "h-aspect") { PanelHeading(stringResource(R.string.player_aspect_title)) }
+        item(key = "aspect") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    R.string.player_aspect_fit to AspectMode.FIT,
+                    R.string.player_aspect_fill to AspectMode.FILL,
+                    R.string.player_aspect_zoom to AspectMode.ZOOM,
+                ).forEach { (label, mode) ->
+                    PanelChip(stringResource(label), selected = mode == aspectMode) { onSelectAspect(mode) }
                 }
             }
         }
-        TvLazyColumn(
-            modifier = Modifier.fillMaxWidth().height(140.dp),
-            contentPadding = PaddingValues(vertical = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            items(subRows, key = { it.key }) { row ->
-                TrackRow(row)
+        if (speed != null) {
+            item(key = "h-speed") { PanelHeading(stringResource(R.string.player_speed_title)) }
+            item(key = "speed") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SPEEDS.forEach { value ->
+                        PanelChip("${value.toString().removeSuffix(".0").replace('.', ',')}×", selected = value == speed) { onSelectSpeed(value) }
+                    }
+                }
             }
         }
-        if (snapshot.subtitleGroups.isEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            EmptyTrackHint(stringResource(R.string.player_subtitle_empty))
+        item(key = "h-sleep") {
+            val minutes = SleepTimer.minutesLeft(sleepRemainingMs)
+            PanelHeading(
+                if (sleepChoice == SleepTimer.AFTER_EPISODE) stringResource(R.string.player_sleep_after_episode_title)
+                else if (minutes == 0) stringResource(R.string.player_sleep_title)
+                else stringResource(R.string.player_sleep_remaining, stringResource(R.string.player_sleep_minutes, minutes)),
+            )
         }
-
-        Spacer(Modifier.height(16.dp))
-        SubtitleDelaySlider(
-            valueMs = subtitleDelayMs,
-            onChange = onChangeSubtitleDelay,
-        )
-
-        // Key hint strip: TV discoverability fix — users who opened this panel via the
-        // green button or MENU key rarely know how to exit or navigate it. A compact,
-        // non-focusable legend is cheaper than a tooltip and never steals D-pad focus.
-        Spacer(Modifier.weight(1f, fill = false))
-        Spacer(Modifier.height(10.dp))
-        TracksKeyHint()
+        item(key = "sleep") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SleepTimer.CHOICES_MINUTES.forEach { minutes ->
+                        PanelChip(
+                            text = if (minutes == 0) stringResource(R.string.player_sleep_off) else stringResource(R.string.player_sleep_minutes, minutes),
+                            selected = minutes == sleepChoice,
+                        ) { onSelectSleep(minutes) }
+                    }
+                }
+                if (isSeriesEpisode) {
+                    PanelChip(
+                        text = stringResource(R.string.player_sleep_after_episode),
+                        selected = sleepChoice == SleepTimer.AFTER_EPISODE,
+                    ) { onSelectSleep(SleepTimer.AFTER_EPISODE) }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun TracksKeyHint() {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(999.dp))
-            .background(IptvPalette.SurfaceElevated.copy(alpha = 0.5f))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(R.string.player_panel_hint_nav),
-            style = MaterialTheme.typography.labelSmall.copy(
-                color = IptvPalette.TextSecondary,
-                letterSpacing = 1.sp,
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = stringResource(R.string.player_panel_hint_back),
-            style = MaterialTheme.typography.labelSmall.copy(
-                color = IptvPalette.TextSecondary,
-                letterSpacing = 1.sp,
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+private fun PanelHeading(text: String, first: Boolean = false) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+        color = IptvPalette.TextPrimary,
+        modifier = Modifier.padding(top = if (first) 0.dp else 18.dp, bottom = 4.dp),
+    )
+}
+
+/** "nld" → "Nederlands"; falls back to the stream's own label. */
+private fun trackName(language: String?, label: String?): String {
+    val code = language?.takeIf { it.isNotBlank() && it != "und" }
+    val dutch = java.util.Locale("nl", "NL")
+    val name = code?.let { java.util.Locale.forLanguageTag(it).getDisplayLanguage(dutch) }?.takeIf { it.isNotBlank() && it != code }
+    return (name ?: label?.takeIf { it.isNotBlank() } ?: code ?: "Standaard").replaceFirstChar { it.uppercase() }
+}
+
+private fun codecName(mime: String?): String? = when (mime) {
+    null -> null
+    "audio/mp4a-latm" -> "AAC"
+    "audio/ac3" -> "Dolby Digital"
+    "audio/eac3" -> "Dolby Digital Plus"
+    "audio/eac3-joc" -> "Dolby Atmos"
+    "audio/vnd.dts", "audio/vnd.dts.hd" -> "DTS"
+    "audio/mpeg", "audio/mpeg-L2" -> "MPEG"
+    else -> mime.substringAfter('/').uppercase()
+}
+
+private fun channelLayout(count: Int): String? = when (count) {
+    1 -> "mono"
+    2 -> "stereo"
+    6 -> "5.1"
+    8 -> "7.1"
+    else -> null
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -890,12 +982,10 @@ private fun SubtitleDelaySlider(
                     else -> false
                 }
             }
+            .tvFocus(focused, RoundedCornerShape(10.dp), 1f)
             .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (focused) IptvPalette.Accent.copy(alpha = 0.22f)
-                else IptvPalette.SurfaceElevated,
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .background(if (focused) FocusStyle.Fill else IptvPalette.SurfaceElevated)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -905,6 +995,7 @@ private fun SubtitleDelaySlider(
             Text(
                 text = stringResource(R.string.player_subtitle_delay),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = IptvPalette.TextPrimary,
             )
             Text(
                 text = formatDelayMs(clamped),
@@ -932,7 +1023,7 @@ private fun SubtitleDelaySlider(
         Spacer(Modifier.height(4.dp))
         Text(
             text = stringResource(R.string.player_subtitle_delay_hint),
-            style = MaterialTheme.typography.labelSmall.copy(color = IptvPalette.TextTertiary),
+            style = MaterialTheme.typography.labelSmall.copy(color = IptvPalette.TextSecondary),
         )
     }
 }
@@ -953,43 +1044,43 @@ private fun EmptyTrackHint(text: String) {
     )
 }
 
+private val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f)
+
 private data class TrackRowData(
     val key: String,
     val label: String,
     val sublabel: String,
     val selected: Boolean,
     val onClick: () -> Unit,
-    val offRow: Boolean = false,
 )
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun TrackRow(data: TrackRowData) {
-    val displayLabel = if (data.offRow) stringResource(R.string.player_subtitle_off) else data.label
+private fun TrackRow(data: TrackRowData, modifier: Modifier = Modifier) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
     Surface(
         onClick = data.onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+        shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (data.selected) IptvPalette.Accent.copy(alpha = 0.25f) else IptvPalette.SurfaceElevated,
+            containerColor = if (data.selected) IptvPalette.SurfaceElevated else Color.Transparent,
             contentColor = IptvPalette.TextPrimary,
-            focusedContainerColor = IptvPalette.Accent,
-            focusedContentColor = Color.White,
+            focusedContainerColor = FocusStyle.Fill,
+            focusedContentColor = IptvPalette.TextPrimary,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocus(focused, shape, 1f),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = if (data.selected) "●" else "○",
-                style = MaterialTheme.typography.labelLarge.copy(color = IptvPalette.Accent),
-                modifier = Modifier.width(20.dp),
-            )
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = displayLabel,
+                    text = data.label,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -997,11 +1088,15 @@ private fun TrackRow(data: TrackRowData) {
                 if (data.sublabel.isNotBlank()) {
                     Text(
                         text = data.sublabel,
-                        style = MaterialTheme.typography.labelSmall.copy(color = IptvPalette.TextTertiary),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = IptvPalette.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            if (data.selected) {
+                Icon(Icons.Filled.Check, stringResource(R.string.selected), Modifier.size(20.dp), tint = IptvPalette.Success)
             }
         }
     }
@@ -1009,30 +1104,28 @@ private fun TrackRow(data: TrackRowData) {
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun AspectChip(
-    labelRes: Int,
-    mode: AspectMode,
-    current: AspectMode,
-    onClick: (AspectMode) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val selected = mode == current
+private fun PanelChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(999.dp)
     Surface(
-        onClick = { onClick(mode) },
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) IptvPalette.Accent else IptvPalette.SurfaceElevated,
-            contentColor = if (selected) Color.White else IptvPalette.TextSecondary,
-            focusedContainerColor = IptvPalette.Accent,
+            containerColor = if (selected) IptvPalette.AccentStrong else IptvPalette.SurfaceElevated,
+            contentColor = Color.White,
+            focusedContainerColor = if (selected) IptvPalette.AccentStrong else FocusStyle.Fill,
             focusedContentColor = Color.White,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        modifier = modifier,
+        modifier = Modifier
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocus(focused, shape, FocusStyle.ChipScale),
     ) {
         Text(
-            text = stringResource(labelRes),
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            text = text,
+            maxLines = 1,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }
 }
@@ -1053,8 +1146,8 @@ private fun ErrorOverlay(
             .background(
                 Brush.radialGradient(
                     listOf(
-                        IptvPalette.AccentDeep.copy(alpha = 0.6f),
-                        IptvPalette.BackgroundDeep.copy(alpha = 0.95f),
+                        IptvPalette.SurfaceLift,
+                        IptvPalette.BackgroundDeep,
                     ),
                 ),
             ),
@@ -1073,33 +1166,29 @@ private fun ErrorOverlay(
                 text = state.channelName,
                 style = MaterialTheme.typography.titleMedium.copy(color = IptvPalette.TextSecondary),
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = state.message,
-                style = MaterialTheme.typography.bodySmall.copy(color = IptvPalette.TextTertiary),
+                style = MaterialTheme.typography.bodyLarge,
+                color = IptvPalette.TextPrimary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(620.dp),
             )
-            Spacer(Modifier.height(20.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onRetry, modifier = Modifier.focusRequester(retryFocus)) {
-                    Text(
-                        stringResource(R.string.player_error_retry),
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                    )
-                }
-                if (state.canSkip) {
-                    Button(onClick = onSkip) {
-                        Text(
-                            stringResource(R.string.player_error_next),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-                Button(onClick = onExit) {
-                    Text(
-                        stringResource(R.string.player_error_exit),
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                    )
-                }
+            state.detail?.let {
+                Spacer(Modifier.height(6.dp))
+                Text(text = it, style = MaterialTheme.typography.labelSmall, color = IptvPalette.TextTertiary)
+            }
+            Spacer(Modifier.height(24.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                AppButton(
+                    text = stringResource(R.string.player_error_retry),
+                    icon = Icons.Filled.Refresh,
+                    tone = ButtonTone.Primary,
+                    onClick = onRetry,
+                    modifier = Modifier.focusRequester(retryFocus),
+                )
+                if (state.canSkip) AppButton(text = stringResource(R.string.player_error_next), onClick = onSkip)
+                AppButton(text = stringResource(R.string.player_error_exit), onClick = onExit)
             }
         }
     }

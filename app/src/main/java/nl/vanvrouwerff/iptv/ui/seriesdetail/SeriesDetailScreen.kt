@@ -1,8 +1,13 @@
 package nl.vanvrouwerff.iptv.ui.seriesdetail
 
+import nl.vanvrouwerff.iptv.data.Durations
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.tv.foundation.lazy.list.rememberTvLazyListState
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,7 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material3.Icon
+import androidx.tv.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -44,7 +49,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.foundation.lazy.list.TvLazyColumn
 import androidx.tv.foundation.lazy.list.TvLazyRow
 import androidx.tv.foundation.lazy.list.items
-import androidx.tv.material3.Button
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -52,6 +56,9 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import nl.vanvrouwerff.iptv.R
+import androidx.compose.material.icons.filled.Refresh
+import nl.vanvrouwerff.iptv.ui.components.AppButton
+import nl.vanvrouwerff.iptv.ui.components.ButtonTone
 import androidx.compose.ui.platform.LocalContext
 import nl.vanvrouwerff.iptv.ui.detail.FocusableTextBlock
 import nl.vanvrouwerff.iptv.ui.detail.detailSection
@@ -70,7 +77,7 @@ fun SeriesDetailScreen(
     seriesId: String,
     preview: Channel? = null,
     onBack: () -> Unit,
-    onPlayEpisode: (episode: Episode, season: SeriesSeason, series: SeriesRef, resumeMs: Long) -> Unit,
+    onPlayEpisode: (episode: Episode, all: List<Episode>, series: SeriesRef, resumeMs: Long) -> Unit,
     vm: SeriesDetailViewModel = viewModel(),
 ) {
     LaunchedEffect(seriesId) { vm.load(seriesId, preview) }
@@ -82,9 +89,15 @@ fun SeriesDetailScreen(
         state = state,
         onSelectSeason = vm::selectSeason,
         onToggleFavorite = vm::toggleFavorite,
-        onPlayEpisode = { ep, season, resumeMs ->
+        onRetry = vm::retry,
+        onPlayEpisode = { ep, _, resumeMs ->
             val seriesChannelId = state.seriesChannelId ?: return@DetailBody
-            onPlayEpisode(ep, season, SeriesRef(seriesChannelId, state.title, state.cover), resumeMs)
+            onPlayEpisode(
+                ep,
+                state.seasons.flatMap { it.episodes },
+                SeriesRef(seriesChannelId, state.title, state.cover),
+                resumeMs,
+            )
         },
     )
 }
@@ -95,6 +108,7 @@ private fun DetailBody(
     state: SeriesDetailState,
     onSelectSeason: (Int) -> Unit,
     onToggleFavorite: () -> Unit,
+    onRetry: () -> Unit,
     onPlayEpisode: (Episode, SeriesSeason, Long) -> Unit,
 ) {
     // The play button exists from the first frame (as a placeholder while episodes load),
@@ -119,16 +133,17 @@ private fun DetailBody(
         meta = meta,
         actions = {
             val next = state.nextUp
-            Button(
-                onClick = { if (next != null) onPlayEpisode(next.episode, next.season, next.resumeMs) },
-                modifier = Modifier.focusRequester(playFocus),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.padding(start = 10.dp).size(22.dp),
-                )
-                Text(
+            AppButton(
+                    icon = if (state.error != null) Icons.Filled.Refresh else Icons.Filled.PlayArrow,
+                    tone = ButtonTone.Primary,
+                    large = true,
+                    onClick = {
+                        when {
+                            next != null -> onPlayEpisode(next.episode, next.season, next.resumeMs)
+                            state.error != null -> onRetry()
+                        }
+                    },
+                    modifier = Modifier.focusRequester(playFocus),
                     text = when {
                         next != null -> stringResource(
                             if (next.isResume) R.string.series_continue_episode else R.string.series_play_episode,
@@ -136,12 +151,10 @@ private fun DetailBody(
                             next.episode.episodeNumber,
                         )
                         state.loading -> stringResource(R.string.detail_loading)
-                        else -> stringResource(R.string.series_no_episodes)
+                        state.error != null -> stringResource(R.string.error_retry)
+                        else -> stringResource(R.string.series_nothing_to_play)
                     },
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
-                )
-            }
+            )
             nl.vanvrouwerff.iptv.ui.detail.DetailActionButton(
                 icon = if (state.isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                 label = stringResource(R.string.rail_my_list),
@@ -248,9 +261,9 @@ private fun EpisodesBlock(
     }
 }
 
-private val EPISODE_LIST_HEIGHT = 380.dp
+private val EPISODE_LIST_HEIGHT = 420.dp
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun SeasonRow(
     seasons: List<SeriesSeason>,
@@ -259,8 +272,16 @@ private fun SeasonRow(
     onSelect: (Int) -> Unit,
 ) {
     if (seasons.isEmpty()) return
+    val selectedFocus = remember { FocusRequester() }
     TvLazyRow(
+        state = rememberTvLazyListState(seasons.indexOfFirst { it.number == selected }.coerceAtLeast(0)),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // Coming from above or below, start at the season on screen.
+        modifier = Modifier
+            .offset(x = (-6).dp)
+            .focusProperties { enter = { selectedFocus } }
+            .focusGroup(),
     ) {
         items(seasons, key = { it.number }) { season ->
             val watched = watchedCountBySeason[season.number] ?: 0
@@ -278,6 +299,7 @@ private fun SeasonRow(
                     else -> null
                 },
                 onClick = { onSelect(season.number) },
+                modifier = if (season.number == selected) Modifier.focusRequester(selectedFocus) else Modifier,
             )
         }
     }
@@ -290,6 +312,7 @@ private fun SeasonChip(
     selected: Boolean,
     trailing: String?,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(999.dp)
@@ -297,13 +320,13 @@ private fun SeasonChip(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) IptvPalette.Accent else Color.Transparent,
+            containerColor = if (selected) IptvPalette.AccentStrong else Color.Transparent,
             contentColor = if (selected) Color.White else IptvPalette.TextSecondary,
-            focusedContainerColor = if (selected) IptvPalette.Accent else FocusStyle.Fill,
+            focusedContainerColor = if (selected) IptvPalette.AccentStrong else FocusStyle.Fill,
             focusedContentColor = Color.White,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        modifier = Modifier
+        modifier = modifier
             .onFocusChanged { focused = it.isFocused }
             .tvFocus(focused, shape, FocusStyle.ChipScale),
     ) {
@@ -356,7 +379,7 @@ private fun EpisodeRow(episode: Episode, onClick: (resumeMs: Long) -> Unit) {
         onClick = { onClick(if (hasProgress && !watched) positionMs else 0L) },
         shape = ClickableSurfaceDefaults.shape(episodeShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceElevated,
+            containerColor = IptvPalette.SurfaceLift,
             contentColor = IptvPalette.TextPrimary,
             focusedContainerColor = FocusStyle.Fill,
             focusedContentColor = IptvPalette.TextPrimary,
@@ -367,8 +390,10 @@ private fun EpisodeRow(episode: Episode, onClick: (resumeMs: Long) -> Unit) {
             .onFocusChanged { rowFocused = it.isFocused }
             .tvFocus(rowFocused, episodeShape),
     ) {
+        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        EpisodeThumb(episode.coverUrl)
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.weight(1f).padding(start = 16.dp, end = 8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -390,7 +415,7 @@ private fun EpisodeRow(episode: Episode, onClick: (resumeMs: Long) -> Unit) {
                     Text(
                         text = stringResource(R.string.episode_watched),
                         style = MaterialTheme.typography.labelSmall.copy(
-                            color = IptvPalette.AccentSoft,
+                            color = IptvPalette.Success,
                             fontWeight = FontWeight.SemiBold,
                         ),
                         modifier = Modifier.padding(end = 8.dp),
@@ -407,11 +432,9 @@ private fun EpisodeRow(episode: Episode, onClick: (resumeMs: Long) -> Unit) {
             episode.airDate?.let { date ->
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = stringResource(R.string.episode_airdate, date),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = IptvPalette.TextTertiary,
-                        letterSpacing = 1.sp,
-                    ),
+                    text = stringResource(R.string.episode_airdate, formatAirDate(date)),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = IptvPalette.TextTertiary,
                 )
             }
             episode.plot?.let {
@@ -430,9 +453,31 @@ private fun EpisodeRow(episode: Episode, onClick: (resumeMs: Long) -> Unit) {
                     progress = { fraction },
                     modifier = Modifier.fillMaxWidth().height(3.dp),
                     color = IptvPalette.Accent,
-                    trackColor = IptvPalette.SurfaceLift,
+                    trackColor = Color.White.copy(alpha = 0.18f),
                 )
             }
+        }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeThumb(url: String?) {
+    Box(
+        modifier = Modifier
+            .size(width = 128.dp, height = 72.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(IptvPalette.SurfaceElevated),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = IptvPalette.TextTertiary, modifier = Modifier.size(28.dp))
+        if (url != null) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
@@ -440,24 +485,10 @@ private fun EpisodeRow(episode: Episode, onClick: (resumeMs: Long) -> Unit) {
 /** Fraction above which a saved resume position is treated as "watched". */
 private const val WATCHED_FRACTION = 0.95f
 
-private fun formatSecs(secs: Long): String {
-    if (secs <= 0) return ""
-    val h = secs / 3600
-    val m = (secs % 3600) / 60
-    return if (h > 0) "${h}u ${m}m" else "${m}m"
-}
+private val AirDateFormat = java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale("nl"))
 
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun CenterMessage(text: String) {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleMedium,
-            color = IptvPalette.TextSecondary,
-        )
-    }
-}
+/** "2023-03-01" → "1 maart 2023"; anything a provider writes differently is shown as it is. */
+private fun formatAirDate(raw: String): String =
+    runCatching { java.time.LocalDate.parse(raw.trim()).format(AirDateFormat) }.getOrDefault(raw)
+
+private fun formatSecs(secs: Long): String = if (secs <= 0) "" else Durations.label(secs * 1000)

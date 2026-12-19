@@ -1,6 +1,9 @@
 package nl.vanvrouwerff.iptv
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import nl.vanvrouwerff.iptv.ui.components.ArtBackdrop
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
@@ -24,24 +27,34 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import nl.vanvrouwerff.iptv.data.Channel
-import nl.vanvrouwerff.iptv.R
 import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.catchup.Catchup
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
+import nl.vanvrouwerff.iptv.data.xtream.XtreamUrls
 import nl.vanvrouwerff.iptv.player.PlayerActivity
 import nl.vanvrouwerff.iptv.ui.categories.CategoriesScreen
 import nl.vanvrouwerff.iptv.ui.guide.GuideScreen
 import nl.vanvrouwerff.iptv.ui.channels.ChannelsScreen
+import nl.vanvrouwerff.iptv.ui.components.AmbientBackdrop
+import nl.vanvrouwerff.iptv.ui.components.EnterTransition
+import nl.vanvrouwerff.iptv.ui.components.ProvideWatchedIds
 import nl.vanvrouwerff.iptv.ui.detail.MovieDetailScreen
+import nl.vanvrouwerff.iptv.ui.parental.PinPrompt
 import nl.vanvrouwerff.iptv.ui.seriesdetail.Episode
 import nl.vanvrouwerff.iptv.ui.seriesdetail.SeriesDetailScreen
 import nl.vanvrouwerff.iptv.ui.seriesdetail.SeriesRef
-import nl.vanvrouwerff.iptv.ui.seriesdetail.SeriesSeason
 import nl.vanvrouwerff.iptv.ui.profilepicker.ProfilePickerScreen
 import nl.vanvrouwerff.iptv.ui.profiles.ProfilesScreen
 import nl.vanvrouwerff.iptv.ui.reminders.ReminderHost
@@ -54,13 +67,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        goImmersive()
         setContent {
             IptvTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
                     AppRoot(
                         onPlay = { channel, list, resumeMs -> openPlayer(channel, list, resumeMs) },
-                        onPlayEpisode = { ep, season, series, resumeMs -> openPlayerForEpisode(ep, season, series, resumeMs) },
+                        onPlayEpisode = ::openPlayerForEpisode,
                         onPlayDirect = ::onPlayDirect,
+                        onStartOnChannel = ::openLiveChannel,
+                        onExit = ::finish,
                     )
                     ReminderHost(onWatch = ::openLiveChannel)
                 }
@@ -116,13 +132,16 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun openPlayerForEpisode(episode: Episode, season: SeriesSeason, series: SeriesRef, resumeMs: Long) {
-        val orderedEpisodes = season.episodes
+    /** [all] is every episode in broadcast order, so a season finale rolls on into the next season. */
+    private fun openPlayerForEpisode(episode: Episode, all: List<Episode>, series: SeriesRef, resumeMs: Long) {
+        val index = all.indexOfFirst { it.id == episode.id }.coerceAtLeast(0)
+        // A window: long-running soaps would otherwise blow the 1 MB binder limit.
+        val orderedEpisodes = all.subList((index - QUEUE_BEFORE).coerceAtLeast(0), (index + QUEUE_AFTER).coerceAtMost(all.size))
         val intent = Intent(this, PlayerActivity::class.java).apply {
             putExtra(PlayerActivity.EXTRA_SERIES_CHANNEL_ID, series.channelId)
             putExtra(PlayerActivity.EXTRA_SERIES_NAME, series.name)
             putExtra(PlayerActivity.EXTRA_SERIES_COVER, series.cover)
-            putExtra(PlayerActivity.EXTRA_SERIES_SEASON, season.number)
+            putExtra(PlayerActivity.EXTRA_SERIES_SEASONS, orderedEpisodes.map { it.seasonNumber }.toIntArray())
             putExtra(PlayerActivity.EXTRA_SERIES_EPISODE_NUMBERS, orderedEpisodes.map { it.episodeNumber }.toIntArray())
             putExtra(PlayerActivity.EXTRA_SERIES_EPISODE_COVERS, orderedEpisodes.map { it.coverUrl.orEmpty() }.toTypedArray())
             putExtra(PlayerActivity.EXTRA_SERIES_EPISODE_DURATIONS, orderedEpisodes.map { it.durationSecs }.toLongArray())
@@ -144,7 +163,11 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val app = IptvApp.get()
             val dao = app.database.channelDao()
-            val resumeMs = dao.getProgress(app.activeProfileId.value, channel.id)?.positionMs ?: 0L
+            val profileId = app.activeProfileId.value
+            val progress = dao.getProgress(profileId, channel.id)
+            val finished = progress != null && progress.durationMs > 0L && progress.positionMs >= progress.durationMs * 0.95
+            val resumeMs = progress?.positionMs?.takeIf { !finished } ?: 0L
+            if (channel.id.startsWith(EPISODE_PREFIX) && openWatchedEpisode(profileId, channel, resumeMs)) return@launch
             val intent = Intent(this@MainActivity, PlayerActivity::class.java).apply {
                 putExtra(PlayerActivity.EXTRA_CHANNEL_ID, channel.id)
                 if (Catchup.isCatchupId(channel.id)) {
@@ -153,9 +176,9 @@ class MainActivity : ComponentActivity() {
                     putExtra(PlayerActivity.EXTRA_ADHOC_URLS, arrayOf(url))
                     putExtra(PlayerActivity.EXTRA_ADHOC_NAMES, arrayOf(channel.name))
                     putExtra(PlayerActivity.EXTRA_ADHOC_TYPE, ContentType.MOVIE.name)
-                } else if (channel.id.startsWith("xt-episode:")) {
+                } else if (channel.id.startsWith(EPISODE_PREFIX)) {
                     // Ad-hoc path — episode isn't in channels table.
-                    val url = channel.streamUrl ?: return@apply
+                    val url = currentUrl(channel.streamUrl ?: return@apply)
                     putExtra(PlayerActivity.EXTRA_ADHOC_IDS, arrayOf(channel.id))
                     putExtra(PlayerActivity.EXTRA_ADHOC_URLS, arrayOf(url))
                     putExtra(PlayerActivity.EXTRA_ADHOC_NAMES, arrayOf(channel.name))
@@ -169,8 +192,50 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Opens a "Verder kijken" episode inside its series, so the next episode follows by itself.
+     * Returns false when the episode list isn't available (quickly); the caller then plays just
+     * the one episode.
+     */
+    private suspend fun openWatchedEpisode(profileId: String, channel: Channel, resumeMs: Long): Boolean {
+        val app = IptvApp.get()
+        val watched = app.database.channelDao().getWatchedEpisode(profileId, channel.id) ?: return false
+        val source = app.settings.sourceConfig.first() as? SourceConfig.Xtream ?: return false
+        val episodes = withTimeoutOrNull(SERIES_LOOKUP_TIMEOUT_MS) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    app.seriesRepository.load(watched.seriesChannelId.removePrefix("xt-series:"), source)
+                        .seasons.flatMap { it.episodes }
+                }.getOrNull()
+            }
+        } ?: return false
+        val episode = episodes.firstOrNull { it.id == channel.id } ?: return false
+        openPlayerForEpisode(episode, episodes, SeriesRef(watched.seriesChannelId, watched.seriesName, watched.coverUrl), resumeMs)
+        return true
+    }
+
+    /** A remembered episode keeps the address of the day it was watched; use today's login. */
+    private suspend fun currentUrl(stored: String): String {
+        val source = IptvApp.get().settings.sourceConfig.first() as? SourceConfig.Xtream ?: return stored
+        return XtreamUrls.rebase(stored, source.host, source.username, source.password)
+    }
+
     private companion object {
         const val TAG = "MainActivity"
+        const val EPISODE_PREFIX = "xt-episode:"
+        const val QUEUE_BEFORE = 25
+        const val QUEUE_AFTER = 100
+        const val SERIES_LOOKUP_TIMEOUT_MS = 4_000L
+    }
+}
+
+/** Hides system bars on tablets and boxes that have them. A real TV has none, and asking there can trigger a system dialog. */
+internal fun ComponentActivity.goImmersive() {
+    if (packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    WindowInsetsControllerCompat(window, window.decorView).apply {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        hide(WindowInsetsCompat.Type.systemBars())
     }
 }
 
@@ -193,8 +258,10 @@ private const val PROFILE_SESSION_WINDOW_MS: Long = 8L * 3600 * 1000
 @Composable
 private fun AppRoot(
     onPlay: (Channel, List<Channel>, Long) -> Unit,
-    onPlayEpisode: (Episode, SeriesSeason, SeriesRef, Long) -> Unit,
+    onPlayEpisode: (Episode, List<Episode>, SeriesRef, Long) -> Unit,
     onPlayDirect: (Channel) -> Unit,
+    onStartOnChannel: (String) -> Unit,
+    onExit: () -> Unit,
 ) {
     val app = IptvApp.get()
     // Sentinel wrapper for "first emit hasn't arrived yet" vs "emit arrived but null".
@@ -230,7 +297,7 @@ private fun AppRoot(
         }.getOrDefault(false)
     }
 
-    val parentalPin by app.settings.parentalPin.collectAsState(initial = "")
+    val pinSet by app.settings.parentalPinSet.collectAsState(initial = false)
 
     val showSplash = !resolved || !minSplashElapsed || (source != null && profilePickerNeeded == null)
 
@@ -238,6 +305,7 @@ private fun AppRoot(
     // Channels), so BACK from a related title returns to the previous detail screen.
     val backStack = remember { mutableStateListOf<Route>() }
     var pickerDismissed by remember { mutableStateOf(false) }
+    var forward by remember { mutableStateOf(true) }
 
     // Single active route — detail screens REPLACE the ChannelsScreen in the composition
     // tree rather than overlaying on top of it. Overlaying kept ChannelsScreen focusable
@@ -252,6 +320,14 @@ private fun AppRoot(
             else -> Route.Channels
         }
 
+    // Once per start, and only after the profile is known: straight on to the last channel.
+    var startChannelHandled by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(route, showSplash) {
+        if (startChannelHandled || showSplash || route != Route.Channels) return@LaunchedEffect
+        startChannelHandled = true
+        app.lastChannelToStartOn()?.let(onStartOnChannel)
+    }
+
     // Crossfade between splash and the real app so the swap is a smooth dissolve rather
     // than a pop. `targetState = showSplash` keys on a Boolean so Compose only transitions
     // once per state flip, not on every recomposition.
@@ -264,28 +340,36 @@ private fun AppRoot(
         if (splash) {
             SplashScreen()
         } else {
-            AppRouteHost(
-                route = route,
-                onNavigate = { next ->
-                    when {
-                        next == Route.Channels -> {
-                            pickerDismissed = true
-                            backStack.clear()
+            ProvideWatchedIds {
+                AppRouteHost(
+                    route = route,
+                    forward = forward,
+                    onExit = onExit,
+                    onNavigate = { next ->
+                        forward = true
+                        when {
+                            next == Route.Channels -> {
+                                pickerDismissed = true
+                                backStack.clear()
+                            }
+                            (next == Route.Settings || next == Route.Profiles) &&
+                                app.kidsMode.value && pinSet ->
+                                backStack.add(Route.PinGate(next))
+                            else -> backStack.add(next)
                         }
-                        (next == Route.Settings || next == Route.Profiles) &&
-                            app.kidsMode.value && parentalPin.isNotEmpty() ->
-                            backStack.add(Route.PinGate(next))
-                        else -> backStack.add(next)
-                    }
-                },
-                onReplace = { next ->
-                    if (backStack.isNotEmpty()) backStack[backStack.lastIndex] = next else backStack.add(next)
-                },
-                onBack = { if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) },
-                onPlay = onPlay,
-                onPlayEpisode = onPlayEpisode,
-                onPlayDirect = onPlayDirect,
-            )
+                    },
+                    onReplace = { next ->
+                        if (backStack.isNotEmpty()) backStack[backStack.lastIndex] = next else backStack.add(next)
+                    },
+                    onBack = {
+                        forward = false
+                        if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex)
+                    },
+                    onPlay = onPlay,
+                    onPlayEpisode = onPlayEpisode,
+                    onPlayDirect = onPlayDirect,
+                )
+            }
         }
     }
 }
@@ -298,16 +382,19 @@ private const val MIN_SPLASH_DURATION_MS: Long = 180L
 @Composable
 private fun AppRouteHost(
     route: Route,
+    forward: Boolean,
+    onExit: () -> Unit,
     onNavigate: (Route) -> Unit,
     onBack: () -> Unit,
     onReplace: (Route) -> Unit,
     onPlay: (Channel, List<Channel>, Long) -> Unit,
-    onPlayEpisode: (Episode, SeriesSeason, SeriesRef, Long) -> Unit,
+    onPlayEpisode: (Episode, List<Episode>, SeriesRef, Long) -> Unit,
     onPlayDirect: (Channel) -> Unit,
 ) {
     // Keyed on the route so two consecutive screens of the same kind (film → related film)
     // don't share remembered state such as the initial focus request.
-    Box(modifier = Modifier.fillMaxSize()) { key(route) {
+    if (route == Route.Welcome || route == Route.ProfilePicker) ArtBackdrop() else AmbientBackdrop()
+    key(route) { EnterTransition(modifier = Modifier.fillMaxSize(), offsetX = if (forward) 28.dp else (-28).dp) {
         when (route) {
             Route.Welcome -> WelcomeScreen(onConfigure = { onNavigate(Route.Settings) })
             Route.Settings -> SettingsScreen(
@@ -328,6 +415,7 @@ private fun AppRouteHost(
                 onOpenCategories = { type, category -> onNavigate(Route.Categories(type, category)) },
                 onOpenGuide = { onNavigate(Route.Guide) },
                 onOpenProfiles = { onNavigate(Route.Profiles) },
+                onExit = onExit,
                 onPlay = { channel, list ->
                     when (channel.type) {
                         ContentType.MOVIE -> onNavigate(Route.MovieDetail(channel.id, channel))
@@ -364,7 +452,7 @@ private fun AppRouteHost(
                     }
                 },
             )
-            is Route.PinGate -> PinGateScreen(
+            is Route.PinGate -> PinPrompt(
                 onUnlocked = { onReplace(route.target) },
                 onCancel = onBack,
             )
@@ -394,17 +482,4 @@ private fun AppRouteHost(
             )
         }
     } }
-}
-
-@Composable
-private fun PinGateScreen(onUnlocked: () -> Unit, onCancel: () -> Unit) {
-    val pin by IptvApp.get().settings.parentalPin.collectAsState(initial = "")
-    var error by remember { mutableStateOf<String?>(null) }
-    val wrong = androidx.compose.ui.res.stringResource(R.string.pin_wrong)
-    nl.vanvrouwerff.iptv.ui.parental.PinPad(
-        title = androidx.compose.ui.res.stringResource(R.string.pin_enter),
-        error = error,
-        onComplete = { entered -> if (entered == pin) onUnlocked() else error = wrong },
-        onCancel = onCancel,
-    )
 }

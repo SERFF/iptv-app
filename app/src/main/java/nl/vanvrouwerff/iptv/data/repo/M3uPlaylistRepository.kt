@@ -3,6 +3,7 @@ package nl.vanvrouwerff.iptv.data.repo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import nl.vanvrouwerff.iptv.data.m3u.M3uParser
+import nl.vanvrouwerff.iptv.data.remote.HttpStatusException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -31,7 +32,7 @@ class M3uPlaylistRepository(
                     return@withContext PlaylistSnapshot(channels = emptyList(), notModified = true)
                 }
                 if (!response.isSuccessful) {
-                    error("Playlist HTTP ${response.code}")
+                    throw HttpStatusException(response.code)
                 }
                 val body = response.body ?: error("Lege playlist")
                 val channels = body.charStream().buffered().useLines { M3uParser.parse(it) }

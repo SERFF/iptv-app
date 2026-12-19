@@ -3,7 +3,10 @@ package nl.vanvrouwerff.iptv.data
 /** Categories hidden in kids profiles. */
 object AdultContent {
 
-    private val keywords = listOf("adult", "xxx", "18+", "porn")
+    private val keywords = listOf(
+        "adult", "xxx", "18+", "+18", "porn", "erotic", "erotiek", "erotik", "volwassen",
+        "playboy", "brazzers", "hustler", "hentai", "onlyfans", "x-rated",
+    )
 
     fun isAdultCategory(name: String?): Boolean {
         if (name.isNullOrBlank()) return false

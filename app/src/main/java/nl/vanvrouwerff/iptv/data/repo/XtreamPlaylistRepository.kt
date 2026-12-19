@@ -7,12 +7,12 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromStream
 import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.ContentType
-import nl.vanvrouwerff.iptv.data.db.ProgrammeEntity
 import nl.vanvrouwerff.iptv.data.epg.XmltvParser
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.xtream.CategoryFilter
@@ -63,6 +63,7 @@ class XtreamPlaylistRepository(
         Log.i(TAG, "Live: ${live.size} channels kept, ${liveCats.size} categories")
         onProgress(ImportProgress(ImportProgress.Stage.Live, live.size))
 
+        val failed = mutableMapOf<ContentType, Throwable>()
         val vod: List<Channel> = runCatching {
             val cats = api.getVodCategories(username, password)
             val streams = api.getVodStreamsStream(username, password)
@@ -71,7 +72,10 @@ class XtreamPlaylistRepository(
             Log.i(TAG, "VOD: ${mapped.size} movies kept (of ${streams.size}), ${cats.size} categories")
             onProgress(ImportProgress(ImportProgress.Stage.Movies, mapped.size))
             mapped
-        }.onFailure { Log.e(TAG, "VOD fetch/decode failed", it) }
+        }.onFailure {
+            Log.e(TAG, "VOD fetch/decode failed", it)
+            failed[ContentType.MOVIE] = it
+        }
             .getOrElse { emptyList() }
 
         val series: List<Channel> = runCatching {
@@ -82,7 +86,10 @@ class XtreamPlaylistRepository(
             Log.i(TAG, "Series: ${mapped.size} shows kept (of ${list.size}), ${cats.size} categories")
             onProgress(ImportProgress(ImportProgress.Stage.Series, mapped.size))
             mapped
-        }.onFailure { Log.e(TAG, "Series fetch/decode failed", it) }
+        }.onFailure {
+            Log.e(TAG, "Series fetch/decode failed", it)
+            failed[ContentType.SERIES] = it
+        }
             .getOrElse { emptyList() }
 
         val keptChannels = live + vod + series
@@ -93,19 +100,24 @@ class XtreamPlaylistRepository(
         // would otherwise still leave their EPG entries taking ~150MB of DB space for no
         // reason (they'd never be rendered).
         val keptEpgIds = live.mapNotNullTo(HashSet()) { it.epgChannelId }
-        val programmes: List<ProgrammeEntity> = runCatching {
+        val epg = runCatching {
             api.getXmltv(username, password).useStream { stream ->
                 XmltvParser.parse(stream) { key -> key in keptEpgIds }
             }
         }
-            .onSuccess { Log.i(TAG, "EPG: ${it.size} programmes kept for subscribed channels") }
+            .onSuccess { Log.i(TAG, "EPG: ${it.programmes.size} programmes kept, complete=${it.complete}") }
             .onFailure { Log.e(TAG, "EPG fetch/parse failed", it) }
-            .getOrElse { emptyList() }
+            .getOrNull()
 
-        PlaylistSnapshot(channels = keptChannels, programmes = programmes)
+        PlaylistSnapshot(
+            channels = keptChannels,
+            programmes = epg?.programmes.orEmpty(),
+            programmesComplete = epg?.complete ?: false,
+            failedTypes = failed,
+        )
     }
 
-    override suspend fun fetchProgrammes(epgKeys: Set<String>): List<ProgrammeEntity> =
+    override suspend fun fetchProgrammes(epgKeys: Set<String>): XmltvParser.Result =
         withContext(Dispatchers.IO) {
             api.getXmltv(username, password).useStream { stream ->
                 XmltvParser.parse(stream) { key -> key in epgKeys }
@@ -127,11 +139,12 @@ class XtreamPlaylistRepository(
         categories: List<XtreamCategory>,
         streams: List<XtreamLiveStream>,
     ): List<Channel> {
-        val names = categories.associate { it.categoryId.asScalarString() to it.categoryName }
-        val groupOf = { s: XtreamLiveStream -> s.categoryId?.asScalarString()?.let(names::get) }
-        return applyFilter(streams, groupOf, "Live").map { s ->
+        val names = categories.mapNotNull { c -> c.categoryId.asIdOrNull()?.let { it to c.categoryName } }.toMap()
+        val groupOf = { s: XtreamLiveStream -> s.categoryId.asIdOrNull()?.let(names::get)?.takeIf { it.isNotBlank() } }
+        return applyFilter(streams, groupOf, "Live").mapNotNull { s ->
             val groupTitle = groupOf(s)
-            val streamId = s.streamId.asScalarString()
+            val streamId = s.streamId.asIdOrNull() ?: return@mapNotNull null
+            if (s.name.isBlank()) return@mapNotNull null
             Channel(
                 id = "xt-live:$streamId",
                 name = s.name,
@@ -153,11 +166,12 @@ class XtreamPlaylistRepository(
         categories: List<XtreamCategory>,
         streams: List<XtreamVodStream>,
     ): List<Channel> {
-        val names = categories.associate { it.categoryId.asScalarString() to it.categoryName }
-        val groupOf = { s: XtreamVodStream -> s.categoryId?.asScalarString()?.let(names::get) }
-        return applyFilter(streams, groupOf, "VOD").map { s ->
+        val names = categories.mapNotNull { c -> c.categoryId.asIdOrNull()?.let { it to c.categoryName } }.toMap()
+        val groupOf = { s: XtreamVodStream -> s.categoryId.asIdOrNull()?.let(names::get)?.takeIf { it.isNotBlank() } }
+        return applyFilter(streams, groupOf, "VOD").mapNotNull { s ->
             val groupTitle = groupOf(s)
-            val streamId = s.streamId.asScalarString()
+            val streamId = s.streamId.asIdOrNull() ?: return@mapNotNull null
+            if (s.name.isBlank()) return@mapNotNull null
             val ext = s.containerExtension?.takeIf { it.isNotBlank() } ?: "mp4"
             Channel(
                 id = "xt-vod:$streamId",
@@ -175,11 +189,12 @@ class XtreamPlaylistRepository(
         categories: List<XtreamCategory>,
         series: List<XtreamSeries>,
     ): List<Channel> {
-        val names = categories.associate { it.categoryId.asScalarString() to it.categoryName }
-        val groupOf = { s: XtreamSeries -> s.categoryId?.asScalarString()?.let(names::get) }
-        return applyFilter(series, groupOf, "Series").map { s ->
+        val names = categories.mapNotNull { c -> c.categoryId.asIdOrNull()?.let { it to c.categoryName } }.toMap()
+        val groupOf = { s: XtreamSeries -> s.categoryId.asIdOrNull()?.let(names::get)?.takeIf { it.isNotBlank() } }
+        return applyFilter(series, groupOf, "Series").mapNotNull { s ->
             val groupTitle = groupOf(s)
-            val seriesId = s.seriesId.asScalarString()
+            val seriesId = s.seriesId.asIdOrNull() ?: return@mapNotNull null
+            if (s.name.isBlank()) return@mapNotNull null
             Channel(
                 id = "xt-series:$seriesId",
                 name = s.name,
@@ -192,6 +207,9 @@ class XtreamPlaylistRepository(
             )
         }
     }
+
+    private fun JsonElement?.asIdOrNull(): String? =
+        this?.takeIf { it !is JsonNull }?.asScalarString()?.takeIf { it.isNotBlank() }
 
     private fun JsonElement.asScalarString(): String =
         (this as? JsonPrimitive)?.contentOrNull ?: toString().trim('"')

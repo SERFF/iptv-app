@@ -21,5 +21,17 @@ class DisplayNamesTest {
     @Test fun doesNotEatBrandWithoutSeparator() = check("BBC One", "BBC One")
     @Test fun heavyBoxBars() = check("┃NL┃ NPO 1 HD", "NPO 1 HD")
     @Test fun heavyBoxBarsKeepSuffix() = check("┃NL┃ NPO 1 HD  ⏺ʳᵉᶜ", "NPO 1 HD ⏺ʳᵉᶜ")
+    private fun checkCategory(raw: String, expected: String) = assertEquals(expected, DisplayNames.category(raw))
+
+    @Test fun categoryLosesCapitals() = checkCategory("|NL| NEDERLAND HD | TERUGKIJKEN", "Nederland HD | Terugkijken")
+    @Test fun categoryKeepsAbbreviations() = checkCategory("NL: NPO EN ESPN 4K", "NPO en ESPN 4K")
+    @Test fun categoryStartsWithCapital() = checkCategory("FOR ADULTS", "For Adults")
+    @Test fun categoryKeepsWhatWasWrittenNormally() = checkCategory("Sport & LIVE", "Sport & LIVE")
+    @Test fun yearOnlyGoesWhenShownElsewhere() {
+        assertEquals("De Stille Haven", DisplayNames.withoutYear("De Stille Haven (2021)", "2021"))
+        assertEquals("De Stille Haven (2021)", DisplayNames.withoutYear("De Stille Haven (2021)", null))
+        assertEquals("1917", DisplayNames.withoutYear("1917", "2019"))
+    }
+
     @Test fun neverReturnsBlank() = check("|NL|", "|NL|")
 }

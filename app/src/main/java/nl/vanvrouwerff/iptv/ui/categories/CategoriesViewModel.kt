@@ -1,5 +1,9 @@
 package nl.vanvrouwerff.iptv.ui.categories
 
+import nl.vanvrouwerff.iptv.ui.channels.fraction
+import nl.vanvrouwerff.iptv.ui.channels.NowPlaying
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.delay
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -41,6 +45,21 @@ class CategoriesViewModel : ViewModel() {
                 .filterNot { k && nl.vanvrouwerff.iptv.data.AdultContent.isAdultCategory(it) }
         }
     }
+
+    /** What is on now, by guide id. Ticks along every minute; empty for films and series. */
+    val nowPlaying: StateFlow<Map<String, NowPlaying>> = type.flatMapLatest { t ->
+        if (t != ContentType.TV) kotlinx.coroutines.flow.flowOf(emptyMap())
+        else flow {
+            while (true) {
+                emit(System.currentTimeMillis())
+                delay(60_000L)
+            }
+        }.flatMapLatest { now ->
+            dao.observeNowPlaying(now).map { rows ->
+                rows.associate { it.channelKey to NowPlaying(it.title, fraction(now - it.startMs, it.stopMs - it.startMs)) }
+            }
+        }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     private val items = combine(type, selected) { t, c -> t to c }.flatMapLatest { (t, c) ->
         when {

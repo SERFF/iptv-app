@@ -26,24 +26,35 @@ device with API 29 or higher.
 - Manual refresh and optional scheduled nightly refresh via WorkManager.
 
 ### Live TV
-- Category rails and an "All channels" grid.
+- Category rails, recently watched channels and an "All channels" grid.
 - D-pad navigation, Play/Pause, Channel Up/Down, numeric channel entry.
 - Audio track and subtitle selection, with adjustable subtitle delay.
 - Stream stats overlay (resolution, bitrate, codec, buffer, dropped frames).
-- Now/Next from XMLTV EPG when the provider exposes it.
+- Now/Next from XMLTV EPG when the provider exposes it, plus a TV guide with
+  reminders and replay for channels with an archive.
+- Reconnects by itself when a live stream drops or ends.
+- Optionally opens straight on the channel you watched last.
+- Sleep timer (30, 60 or 90 minutes, or after this episode) that fades out and stops.
+- Add a channel to your favourites while watching it.
 
 ### Movies & Series (VOD)
 - Dedicated detail screens for movies and for series (seasons → episodes).
 - Resume playback per profile, with a "Continue watching" rail on the home
-  screen.
+  screen. After an episode, the next one is waiting there.
+- Playback speed from 0.75× to 1.5×.
+- Search across channels, films, series and what is on TV; a programme that
+  starts later can be given a reminder right there.
 - "My list" favourites and a "Related" rail on detail pages.
 - Recent-search history and on-screen voice input (where the device supports
   it).
 
 ### Profiles
-- Multiple user profiles, each with its own favourites, watch progress and
+- Multiple user profiles with illustrated avatars, each with its own favourites, watch progress and
   recent searches. A `default` profile is seeded so single-user setups need no
   configuration.
+- Kids profiles hide adult categories. A PIN keeps children out of Settings and
+  the other profiles; it is stored as a salted hash and locks after five wrong
+  attempts.
 
 ### TMDB enrichment (optional)
 - Posters, overviews, popularity ranking and a "Popular now" rail.
@@ -63,7 +74,7 @@ device with API 29 or higher.
 | | |
 |---|---|
 | Device | Android TV 10+ (API 29), D-pad remote |
-| JDK to build | 17 or 21 (AGP 8.5.2 does not support JDK 25) |
+| JDK to build | Any JDK 17+ to start Gradle; the build itself runs on JDK 21, which Gradle downloads when it isn't installed |
 | An IPTV source | An M3U URL **or** Xtream Codes credentials |
 | TMDB token | Optional — only for posters & metadata |
 
@@ -73,10 +84,12 @@ Copy `local.properties.example` to `local.properties` and point `sdk.dir` at
 your Android SDK (the file is git-ignored, so secrets stay local). Then:
 
 ```sh
-export JAVA_HOME=$(/usr/libexec/java_home -v 21)
-./gradlew assembleDebug
-# APK: app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleDebug assembleRelease
+# APKs: app/build/outputs/apk/{debug,release}/
 ```
+
+Use the release build on the TV: it is smaller and noticeably smoother than the
+debug build. Both are signed with your local debug key.
 
 Run the unit tests:
 
@@ -103,18 +116,28 @@ artwork are hidden.
    About → tap Build seven times) and turn on **ADB debugging** under
    Developer options.
 2. Note the device IP (Settings → Network).
-3. From your dev machine:
+3. From your dev machine, after building both APKs:
 
    ```sh
-   adb connect <tv-ip>:5555
-   adb install -r app/build/outputs/apk/debug/app-debug.apk
-   adb shell am start -n nl.vanvrouwerff.iptv/.MainActivity
+   scripts/installeer-op-tv.sh <tv-ip>
    ```
+
+   The script updates the app in place. If the TV has a debug build signed with
+   another key, which Android refuses to update, it first backs up profiles,
+   favourites and settings to `build/tv-backup/`, asks for confirmation,
+   reinstalls and puts everything back. That backup contains your provider
+   password, so delete it once everything works.
+
+   On macOS, `adb` needs access to the local network: System Settings →
+   Privacy & Security → Local Network.
 
 ## First run
 
-On first launch a welcome wizard asks you to pick M3U or Xtream and enter
-your source details. The channel list is fetched, cached locally, and from
+On first launch the welcome screen shows a QR code: scan it with a phone on the
+same Wi-Fi and fill in your source there, or choose to type it on the TV. The
+phone form runs on the TV itself, only while that screen is open, behind a
+random address. Wi-Fi traffic to it is not encrypted, so use a network you
+trust. The channel list is fetched, cached locally, and from
 then on the app opens directly to the home screen.
 
 Useful tips:
@@ -160,14 +183,18 @@ app/src/main/java/nl/vanvrouwerff/iptv/
     xtream/                     Retrofit API + DTOs (live, VOD, series)
     epg/XmltvParser.kt          XMLTV parser for now/next
     tmdb/                       TMDB API client, matchers, popular repo
-    remote/HttpClient.kt        Shared OkHttp + Retrofit setup
+    series/SeriesRepository.kt  Seasons and episodes, cached per series
+    remote/                     Shared OkHttp setup, network error messages
     db/                         Room entities, DAOs, mappers
     settings/                   DataStore-backed settings + SourceConfig
     repo/                       PlaylistRepository abstraction,
                                 refresh use case, scheduler and WorkManager
                                 worker
   ui/
-    theme/                      Compose theme
+    theme/                      Compose theme, shared focus style
+    components/                 Buttons, text field, logos, transitions
+    parental/                   PIN pad
+    guide/                      TV guide
     splash/                     Splash screen
     wizard/                     First-run welcome flow
     settings/                   Settings screen + VM
@@ -182,9 +209,6 @@ the rest of the codebase leans on manual exploratory testing on the device.
 
 ## Known limitations
 
-- **Text entry on a remote is painful.** Use a USB keyboard or
-  `adb shell input text`. A leanback-friendly input dialog is not yet
-  implemented.
 - **Cleartext HTTP is enabled app-wide** because many IPTV providers still
   serve plain HTTP. See
   [`network_security_config.xml`](app/src/main/res/xml/network_security_config.xml).
@@ -193,7 +217,7 @@ the rest of the codebase leans on manual exploratory testing on the device.
   away when the Compose BOM can be bumped.
 - **TMDB matching is best-effort** based on title and year; uncommon
   releases may stay without artwork.
-- **No DRM, no catch-up, no PVR, no Chromecast.** These are deliberately out
+- **No DRM, no PVR, no Chromecast.** These are deliberately out
   of scope.
 
 ## Contributing

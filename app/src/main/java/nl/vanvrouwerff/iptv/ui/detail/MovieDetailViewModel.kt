@@ -1,5 +1,6 @@
 package nl.vanvrouwerff.iptv.ui.detail
 
+import nl.vanvrouwerff.iptv.data.Durations
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -105,8 +106,10 @@ class MovieDetailViewModel : ViewModel() {
             val channel = dao.getChannelById(channelId)?.toDomain() ?: seed
             _state.update { it.copy(channel = channel, loading = false) }
             channel?.let {
+                // Local and instant; must not wait for the provider.
+                launch { fetchRelated(it) }
                 fetchVodInfo(it)
-                fetchRelated(it)
+                // After the VOD info: the release year makes the TMDB match much more precise.
                 fetchTmdbDetails(it)
             }
         }
@@ -250,11 +253,7 @@ class MovieDetailViewModel : ViewModel() {
     }
 
     private fun formatDuration(secs: Long?, fallback: String?): String? {
-        if (secs != null && secs > 0) {
-            val h = secs / 3600
-            val m = (secs % 3600) / 60
-            return if (h > 0) "${h}u ${m}m" else "${m}m"
-        }
+        if (secs != null && secs > 0) return Durations.label(secs * 1000)
         return fallback?.takeIf { it.isNotBlank() }
     }
 

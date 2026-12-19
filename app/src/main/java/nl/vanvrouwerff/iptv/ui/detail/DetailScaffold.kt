@@ -1,11 +1,5 @@
 package nl.vanvrouwerff.iptv.ui.detail
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,16 +12,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -36,7 +31,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.foundation.PivotOffsets
 import androidx.tv.foundation.lazy.list.TvLazyColumn
+import androidx.tv.foundation.lazy.list.rememberTvLazyListState
 import androidx.tv.foundation.lazy.list.TvLazyListScope
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -44,6 +41,8 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
+import nl.vanvrouwerff.iptv.ui.components.rememberKenBurns
+import nl.vanvrouwerff.iptv.ui.components.scaledBy
 import nl.vanvrouwerff.iptv.ui.theme.FocusStyle
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
 import nl.vanvrouwerff.iptv.ui.theme.tvFocus
@@ -64,16 +63,7 @@ fun DetailScaffold(
     actions: @Composable RowScope.() -> Unit,
     sections: TvLazyListScope.() -> Unit,
 ) {
-    val kenBurns = rememberInfiniteTransition(label = "detail-ken-burns")
-    val backdropScale by kenBurns.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(14_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "detail-ken-burns-scale",
-    )
+    val kenBurns = rememberKenBurns(target = 1.06f)
 
     Box(modifier = Modifier.fillMaxSize().background(IptvPalette.BackgroundDeep)) {
         if (backdropUrl != null) {
@@ -81,7 +71,7 @@ fun DetailScaffold(
                 model = backdropUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().scale(backdropScale),
+                modifier = Modifier.fillMaxSize().scaledBy(kenBurns),
             )
         } else {
             Box(
@@ -112,12 +102,25 @@ fun DetailScaffold(
             ),
         )
 
+        // The buttons sit at the bottom of the header; while they have focus the list stays at
+        // the top, so the picture and title are not scrolled away.
+        val listState = rememberTvLazyListState()
+        var headerHasFocus by remember { mutableStateOf(true) }
+        LaunchedEffect(headerHasFocus) {
+            if (headerHasFocus) runCatching { listState.animateScrollToItem(0) }
+        }
         TvLazyColumn(
+            state = listState,
+            pivotOffsets = PivotOffsets(parentFraction = if (headerHasFocus) 0.95f else 0.3f),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 48.dp),
         ) {
             item(key = "__header__") {
-                Box(modifier = Modifier.fillMaxWidth().height(DETAIL_HEADER_HEIGHT)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(DETAIL_HEADER_HEIGHT)
+                        .onFocusChanged { headerHasFocus = it.hasFocus },
+                ) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -129,8 +132,8 @@ fun DetailScaffold(
                                 Text(
                                     text = it.uppercase(),
                                     style = MaterialTheme.typography.labelMedium.copy(
-                                        color = IptvPalette.TextTertiary,
-                                        letterSpacing = 3.sp,
+                                        color = IptvPalette.TextSecondary,
+                                        letterSpacing = 2.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     ),
                                     maxLines = 1,
@@ -151,10 +154,8 @@ fun DetailScaffold(
                                 Spacer(Modifier.height(8.dp))
                                 Text(
                                     text = meta,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        color = IptvPalette.TextSecondary,
-                                        letterSpacing = 2.sp,
-                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = IptvPalette.TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -163,7 +164,7 @@ fun DetailScaffold(
                         }
                         Spacer(Modifier.height(18.dp))
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             content = actions,
                         )
@@ -171,6 +172,9 @@ fun DetailScaffold(
                 }
             }
             sections()
+            item(key = "__end__") {
+                Spacer(Modifier.fillMaxWidth().height(48.dp).background(IptvPalette.BackgroundDeep))
+            }
         }
     }
 }
@@ -179,6 +183,8 @@ fun DetailScaffold(
 fun TvLazyListScope.detailSection(
     key: String,
     title: String,
+    /** For rows that scroll sideways: they run to the screen edge and bring their own padding. */
+    fullWidth: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     item(key = key) {
@@ -186,10 +192,12 @@ fun TvLazyListScope.detailSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(IptvPalette.BackgroundDeep)
-                .padding(start = DETAIL_H_PADDING, end = DETAIL_H_PADDING, top = 20.dp, bottom = 8.dp),
+                .padding(horizontal = if (fullWidth) 0.dp else DETAIL_H_PADDING)
+                .padding(top = 20.dp, bottom = 8.dp),
         ) {
             Text(
                 text = title,
+                modifier = Modifier.padding(start = if (fullWidth) DETAIL_H_PADDING else 0.dp),
                 style = MaterialTheme.typography.titleMedium.copy(
                     color = IptvPalette.TextPrimary,
                     fontWeight = FontWeight.Bold,
@@ -221,6 +229,8 @@ fun FocusableTextBlock(text: String, footer: List<String> = emptyList()) {
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
+            // Cancels the inner padding, so the text lines up with its heading.
+            .offset(x = (-14).dp)
             .fillMaxWidth(0.75f)
             .onFocusChanged { focused = it.isFocused }
             .tvFocus(focused, shape, focusedScale = 1f),
@@ -230,8 +240,8 @@ fun FocusableTextBlock(text: String, footer: List<String> = emptyList()) {
                 text = text,
                 style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp),
             )
-            footer.forEach { line ->
-                Spacer(Modifier.height(6.dp))
+            footer.forEachIndexed { i, line ->
+                Spacer(Modifier.height(if (i == 0) 14.dp else 4.dp))
                 Text(
                     text = line,
                     style = MaterialTheme.typography.bodySmall,

@@ -2,6 +2,7 @@ package nl.vanvrouwerff.iptv.ui.theme
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -19,12 +20,20 @@ object IptvPalette {
     val Accent = Color(0xFFFF3B5C)
     val AccentSoft = Color(0xFFFF7A92)
     val AccentDeep = Color(0xFF9E0031)
+    /** Fill behind white text: [Accent] itself only reaches 3.4:1, this one 5.0:1 (WCAG AA). */
+    val AccentStrong = Color(0xFFD81F45)
+    val Success = Color(0xFF5BD69A)
+    val Outline = Color(0xFF454A58)
     val TextPrimary = Color(0xFFF4F4F6)
     val TextSecondary = Color(0xFFB4B7C0)
     // Lifted from #7A7E8A (~4.0:1 contrast on BackgroundDeep, WCAG AA borderline at 3m)
     // to #9AA0AC (~6.4:1) so metadata lines in detail screens stay legible from the couch.
     val TextTertiary = Color(0xFF9AA0AC)
 }
+
+/** Letter on a coloured avatar: white disappears on the yellow one. */
+fun avatarTextColor(background: Color): Color =
+    if (background.luminance() > 0.5f) IptvPalette.BackgroundDeep else Color.White
 
 private val Scheme = darkColorScheme(
     primary = IptvPalette.Accent,

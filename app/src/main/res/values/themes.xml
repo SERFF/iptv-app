@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Iptv" parent="android:Theme.DeviceDefault.NoActionBar" />
-    <style name="Theme.Iptv.Player" parent="android:Theme.DeviceDefault.NoActionBar.Fullscreen" />
+    <!-- Same near-black as the app itself, so a cold start never flashes a lighter window. -->
+    <style name="Theme.Iptv" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+    <style name="Theme.Iptv.Player" parent="android:Theme.DeviceDefault.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
 </resources>

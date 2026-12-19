@@ -13,7 +13,9 @@ interface ChannelDao {
     @Query("SELECT * FROM channels ORDER BY sortIndex ASC")
     fun observeChannels(): Flow<List<ChannelEntity>>
 
-    @Query("SELECT * FROM channels WHERE type = :type ORDER BY sortIndex ASC LIMIT :limit")
+    // "+type" keeps SQLite off the type index: that made it sort tens of thousands of whole rows
+    // in memory, and again for every 2 MB it read. Walking the sortIndex index needs no sort.
+    @Query("SELECT * FROM channels WHERE +type = :type ORDER BY sortIndex ASC LIMIT :limit")
     fun observeChannelsByType(type: String, limit: Int): Flow<List<ChannelEntity>>
 
     @Query("SELECT COUNT(*) FROM channels")
@@ -35,7 +37,7 @@ interface ChannelDao {
     @Query("SELECT * FROM channels WHERE id IN (:ids)")
     suspend fun getChannelsByIds(ids: List<String>): List<ChannelEntity>
 
-    @Query("SELECT * FROM channels WHERE type = :type AND streamUrl IS NOT NULL ORDER BY sortIndex ASC")
+    @Query("SELECT * FROM channels WHERE +type = :type AND streamUrl IS NOT NULL ORDER BY sortIndex ASC")
     suspend fun playableByType(type: String): List<ChannelEntity>
 
     @Query(
@@ -47,7 +49,7 @@ interface ChannelDao {
     @Query("SELECT * FROM channels WHERE groupTitle IS NULL AND type = :type AND streamUrl IS NOT NULL ORDER BY sortIndex ASC")
     suspend fun playableUncategorized(type: String): List<ChannelEntity>
 
-    @Query("SELECT * FROM channels WHERE type = :type ORDER BY sortIndex ASC")
+    @Query("SELECT * FROM channels WHERE +type = :type ORDER BY sortIndex ASC")
     suspend fun getChannelsByType(type: String): List<ChannelEntity>
 
     @Query("SELECT * FROM categories ORDER BY sortIndex ASC")
@@ -69,11 +71,11 @@ interface ChannelDao {
     @Query("SELECT * FROM categories WHERE type = :type ORDER BY sortIndex ASC")
     fun observeCategoriesByType(type: String): Flow<List<CategoryEntity>>
 
-    @Query("DELETE FROM channels")
-    suspend fun clearChannels()
+    @Query("DELETE FROM channels WHERE type NOT IN (:keepTypes)")
+    suspend fun clearChannels(keepTypes: List<String>)
 
-    @Query("DELETE FROM categories")
-    suspend fun clearCategories()
+    @Query("DELETE FROM categories WHERE type NOT IN (:keepTypes)")
+    suspend fun clearCategories(keepTypes: List<String>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChannels(channels: List<ChannelEntity>)
@@ -81,7 +83,7 @@ interface ChannelDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategories(categories: List<CategoryEntity>)
 
-    @Query("SELECT id, addedAt FROM channels")
+    @Query("SELECT id, type, addedAt FROM channels")
     suspend fun getAddedAtSnapshot(): List<ChannelAddedAtRow>
 
     /**
@@ -95,26 +97,36 @@ interface ChannelDao {
     )
     fun observeRecentlyAdded(type: String, cutoff: Long, limit: Int = 30): Flow<List<ChannelEntity>>
 
+    /**
+     * Replaces the catalogue. Rows of [keepTypes] are left alone (their download failed). With
+     * [newSource] nothing counts as "new": it is a different catalogue, not an update.
+     */
     @Transaction
-    suspend fun replaceAll(channels: List<ChannelEntity>, categories: List<CategoryEntity>) {
+    suspend fun replaceAll(
+        channels: List<ChannelEntity>,
+        categories: List<CategoryEntity>,
+        keepTypes: List<String> = emptyList(),
+        newSource: Boolean = false,
+    ) {
         // Preserve addedAt across refreshes: a channel that already existed keeps its
         // original timestamp, only genuinely-new IDs get a fresh `now`. Without this the
         // "Nieuw in je catalogus" rail would re-flood with every catalogue refresh.
         // On the very first import nothing is "new" — stamp 0 so the rail stays empty
         // instead of listing an arbitrary slice of the whole catalogue.
         val now = System.currentTimeMillis()
-        val existing = getAddedAtSnapshot().associate { it.id to it.addedAt }
-        val firstImport = existing.isEmpty()
+        val snapshot = getAddedAtSnapshot()
+        val existing = snapshot.associate { it.id to it.addedAt }
+        val knownTypes = snapshot.mapTo(HashSet()) { it.type }
         val merged = channels.map { ch ->
             val previous = existing[ch.id]
             when {
+                newSource || ch.type !in knownTypes -> ch.copy(addedAt = 0L)
                 previous != null -> ch.copy(addedAt = previous)
-                firstImport -> ch.copy(addedAt = 0L)
                 else -> ch.copy(addedAt = now)
             }
         }
-        clearChannels()
-        clearCategories()
+        clearChannels(keepTypes)
+        clearCategories(keepTypes)
         insertCategories(categories)
         // Chunk large inserts. Room does per-row binds on a prepared statement, so the
         // driver allocates a 200k-row ArrayList of bindings up front when passed one
@@ -257,6 +269,21 @@ interface ChannelDao {
         limit: Int,
     ): Flow<List<ContinueWatchingMovieRow>>
 
+    /** Titles seen to the end, for the check mark on their poster. */
+    @Query(
+        "SELECT channelId FROM watch_progress WHERE profileId = :profileId " +
+            "AND durationMs > 0 AND positionMs >= durationMs - :finishThresholdMs",
+    )
+    fun observeWatchedIds(profileId: String, finishThresholdMs: Long): Flow<List<String>>
+
+    /** Adds an episode to "Verder kijken", unless the viewer already started or finished it. */
+    @Transaction
+    suspend fun offerEpisode(episode: WatchedEpisodeEntity, progress: WatchProgressEntity) {
+        if (getProgress(progress.profileId, progress.channelId) != null) return
+        rememberEpisode(episode)
+        saveProgress(progress)
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun rememberEpisode(episode: WatchedEpisodeEntity)
 
@@ -317,19 +344,40 @@ interface ChannelDao {
         programmes.chunked(1000).forEach { chunk -> insertProgrammes(chunk) }
     }
 
+    /** Adds to the existing guide; used when a feed broke off halfway. */
+    @Transaction
+    suspend fun mergeProgrammes(programmes: List<ProgrammeEntity>, dropBefore: Long) {
+        deleteProgrammesBefore(dropBefore)
+        programmes.chunked(1000).forEach { chunk -> insertProgrammes(chunk) }
+    }
+
+    @Query("DELETE FROM programmes WHERE stopMs < :before")
+    suspend fun deleteProgrammesBefore(before: Long)
+
     @Query("DELETE FROM programmes")
     suspend fun clearProgrammes()
+
+    @Query("DELETE FROM series_info_cache")
+    suspend fun clearSeriesInfoCache()
+
+    @Query("SELECT * FROM watched_episodes WHERE profileId = :profileId AND episodeId = :episodeId LIMIT 1")
+    suspend fun getWatchedEpisode(profileId: String, episodeId: String): WatchedEpisodeEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProgrammes(programmes: List<ProgrammeEntity>)
 
     /** Programmes currently airing at `now`, one per channel. */
     @Query(
-        "SELECT * FROM programmes " +
-            "WHERE startMs <= :now AND stopMs > :now " +
-            "LIMIT :limit",
+        "SELECT channelKey, title, startMs, stopMs FROM programmes " +
+            "WHERE startMs <= :now AND stopMs > :now",
     )
-    fun observeNowPlaying(now: Long, limit: Int = 500): Flow<List<ProgrammeEntity>>
+    fun observeNowPlaying(now: Long): Flow<List<NowPlayingRow>>
+
+    @Query(
+        "SELECT * FROM programmes WHERE stopMs > :now AND startMs < :until " +
+            "AND instr(lower(title), lower(:text)) > 0 ORDER BY startMs LIMIT :limit",
+    )
+    suspend fun searchProgrammes(text: String, now: Long, until: Long, limit: Int): List<ProgrammeEntity>
 
     /** One-shot "what's airing now on this specific channel" lookup — for the zap banner. */
     @Query(
@@ -376,6 +424,14 @@ interface ChannelDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putTmdbPopularCache(entry: TmdbPopularCacheEntity)
 }
+
+/** Title on air per EPG channel; a projection so thousands of channels stay cheap. */
+data class NowPlayingRow(
+    val channelKey: String,
+    val title: String,
+    val startMs: Long,
+    val stopMs: Long,
+)
 
 data class SearchIndexRow(
     val id: String,

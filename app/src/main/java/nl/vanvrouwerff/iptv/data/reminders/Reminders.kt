@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import nl.vanvrouwerff.iptv.data.AdultContent
 import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.db.ChannelDao
 import nl.vanvrouwerff.iptv.data.db.ReminderEntity
@@ -17,6 +18,8 @@ import nl.vanvrouwerff.iptv.data.db.ReminderEntity
 class Reminders(
     private val dao: ChannelDao,
     private val scope: CoroutineScope,
+    /** Kids profile active: reminders for adult channels stay silent instead of offering them. */
+    private val kidsMode: () -> Boolean,
 ) {
 
     private val _due = MutableStateFlow<ReminderEntity?>(null)
@@ -37,7 +40,9 @@ class Reminders(
     private suspend fun check(now: Long) {
         dao.deleteRemindersBefore(now - STALE_AFTER_MS)
         if (_due.value != null) return
-        _due.value = dao.nextDueReminder(dueBy = now + LEAD_MS, notBefore = now - STALE_AFTER_MS)
+        val next = dao.nextDueReminder(dueBy = now + LEAD_MS, notBefore = now - STALE_AFTER_MS) ?: return
+        if (kidsMode() && AdultContent.isAdultCategory(dao.getChannelById(next.channelId)?.groupTitle)) return
+        _due.value = next
     }
 
     /** Sets a reminder, or removes it when one already exists. Returns true when it is now set. */

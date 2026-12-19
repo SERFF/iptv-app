@@ -1,5 +1,11 @@
 package nl.vanvrouwerff.iptv.player
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.filled.List
+import nl.vanvrouwerff.iptv.ui.components.clockTime
+import nl.vanvrouwerff.iptv.data.Durations
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,8 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
@@ -20,7 +24,6 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -43,14 +45,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import nl.vanvrouwerff.iptv.R
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import nl.vanvrouwerff.iptv.ui.components.AppButton
+import nl.vanvrouwerff.iptv.ui.components.ButtonTone
+import nl.vanvrouwerff.iptv.ui.components.Motion
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
 
 /** What the playback controls show about the current item. */
@@ -62,6 +70,9 @@ data class ControlsUi(
     val hasNextEpisode: Boolean,
     val hasPreviousChannel: Boolean = false,
     val canStartOver: Boolean = false,
+    val isFavorite: Boolean = false,
+    /** Channel, programme and what follows; live TV only. */
+    val live: BannerInfo? = null,
     /** Bumped by the activity to pull focus back to the timebar (e.g. after a seek key). */
     val focusToken: Int,
 )
@@ -82,19 +93,24 @@ fun PlayerControlsOverlay(
     onNextEpisode: () -> Unit,
     onPreviousChannel: () -> Unit,
     onStartOver: () -> Unit,
+    onOpenChannelList: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onInteraction: () -> Unit,
 ) {
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var bufferedMs by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
+    var speed by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(Unit) {
         while (true) {
             playerProvider()?.let { p ->
                 positionMs = p.currentPosition.coerceAtLeast(0L)
                 durationMs = p.duration.takeIf { it > 0 } ?: 0L
                 bufferedMs = p.bufferedPosition.coerceAtLeast(0L)
-                playing = p.isPlaying
+                // Intent, not state: the button must not flip to "Afspelen" while buffering.
+                playing = p.playWhenReady
+                speed = p.playbackParameters.speed.coerceAtLeast(0.1f)
             }
             kotlinx.coroutines.delay(POLL_MS)
         }
@@ -121,7 +137,8 @@ fun PlayerControlsOverlay(
                 ),
             ),
     ) {
-        Column(modifier = Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 32.dp, end = 200.dp)) {
+        if (ui.live != null) InfoBanner(ui.live, Modifier.align(Alignment.TopStart))
+        else Column(modifier = Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 32.dp, end = 200.dp)) {
             Text(
                 text = ui.title,
                 style = MaterialTheme.typography.headlineSmall.copy(
@@ -166,8 +183,13 @@ fun PlayerControlsOverlay(
                         color = Color.White,
                     )
                     Spacer(Modifier.weight(1f))
+                    val leftMs = ((durationMs - positionMs) / speed).toLong()
                     Text(
-                        text = stringResource(R.string.player_remaining, formatRemaining(durationMs - positionMs)),
+                        text = stringResource(
+                            R.string.player_remaining,
+                            Durations.label(durationMs - positionMs),
+                            clockTime(System.currentTimeMillis() + leftMs),
+                        ),
                         style = MaterialTheme.typography.labelLarge,
                         color = IptvPalette.TextSecondary,
                     )
@@ -188,11 +210,19 @@ fun PlayerControlsOverlay(
                     onClick = onPlayPause,
                     modifier = Modifier.focusRequester(playFocus),
                 )
-                ControlButton(
-                    icon = Icons.Filled.Subtitles,
-                    label = stringResource(R.string.player_tracks),
-                    onClick = onOpenTracks,
-                )
+                if (ui.isLive) {
+                    ControlButton(
+                        icon = Icons.AutoMirrored.Filled.List,
+                        label = stringResource(R.string.player_channel_list),
+                        onClick = onOpenChannelList,
+                    )
+                } else {
+                    ControlButton(
+                        icon = Icons.Filled.Subtitles,
+                        label = stringResource(R.string.player_tracks),
+                        onClick = onOpenTracks,
+                    )
+                }
                 if (!ui.isLive) {
                     ControlButton(
                         icon = Icons.Filled.Replay,
@@ -214,6 +244,18 @@ fun PlayerControlsOverlay(
                         onClick = onPreviousChannel,
                     )
                 }
+                if (ui.isLive) {
+                    ControlButton(
+                        icon = if (ui.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        label = stringResource(if (ui.isFavorite) R.string.player_favorite_on else R.string.player_favorite_off),
+                        onClick = onToggleFavorite,
+                    )
+                    ControlButton(
+                        icon = Icons.Filled.Subtitles,
+                        label = stringResource(R.string.player_options),
+                        onClick = onOpenTracks,
+                    )
+                }
                 if (ui.hasNextEpisode) {
                     ControlButton(
                         icon = Icons.Filled.SkipNext,
@@ -221,13 +263,15 @@ fun PlayerControlsOverlay(
                         onClick = onNextEpisode,
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = stringResource(if (ui.isLive) R.string.player_controls_hint_live else R.string.player_controls_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = IptvPalette.TextSecondary,
-                )
             }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = stringResource(if (ui.isLive) R.string.player_controls_hint_live else R.string.player_controls_hint),
+                style = MaterialTheme.typography.labelMedium,
+                color = IptvPalette.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -264,28 +308,28 @@ private fun Timebar(
                 }
             },
     ) {
-        val fraction = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+        val fraction = animateFloatAsState(
+            targetValue = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f),
+            animationSpec = tween(Motion.QUICK),
+            label = "position",
+        )
         val buffered = (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp)
-                .height(if (focused) 8.dp else 4.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color.White.copy(alpha = 0.25f)),
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth(buffered)
-                    .height(if (focused) 8.dp else 4.dp)
-                    .background(Color.White.copy(alpha = 0.35f)),
-            )
-            Box(
-                Modifier
-                    .fillMaxWidth(fraction)
-                    .height(if (focused) 8.dp else 4.dp)
-                    .background(IptvPalette.Accent),
-            )
+        val grow = animateFloatAsState(if (focused) 1f else 0f, tween(Motion.QUICK), label = "timebar-focus")
+        Canvas(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(28.dp)) {
+            val thickness = (4.dp + 3.dp * grow.value).toPx()
+            val y = size.height / 2
+            fun line(color: Color, to: Float) {
+                if (to <= 0f) return
+                drawLine(color, Offset(0f, y), Offset(size.width * to, y), thickness, StrokeCap.Round)
+            }
+            line(Color.White.copy(alpha = 0.25f), 1f)
+            line(Color.White.copy(alpha = 0.35f), buffered)
+            line(IptvPalette.Accent, fraction.value)
+            val knob = Offset(size.width * fraction.value, y)
+            drawCircle(IptvPalette.Accent, radius = (5.dp + 1.dp * grow.value).toPx(), center = knob)
+            if (grow.value > 0f) {
+                drawCircle(Color.White, radius = (10.dp * grow.value).toPx(), center = knob)
+            }
         }
     }
 }
@@ -298,20 +342,7 @@ private fun ControlButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Button(
-        onClick = onClick,
-        modifier = modifier,
-        colors = ButtonDefaults.colors(
-            containerColor = Color.White.copy(alpha = 0.12f),
-            contentColor = Color.White,
-            focusedContainerColor = Color.White,
-            focusedContentColor = IptvPalette.BackgroundDeep,
-        ),
-    ) {
-        Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(text = label, maxLines = 1)
-    }
+    AppButton(text = label, icon = icon, onClick = onClick, modifier = modifier, tone = ButtonTone.OnMedia)
 }
 
 /** 10 s per press, accelerating to 30 s and 60 s while the key is held. */
@@ -327,13 +358,6 @@ internal fun formatClock(ms: Long): String {
     val m = (total % 3600) / 60
     val s = total % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
-}
-
-internal fun formatRemaining(ms: Long): String {
-    val totalMin = (ms / 60_000).coerceAtLeast(0)
-    val h = totalMin / 60
-    val m = totalMin % 60
-    return if (h > 0) "${h}u ${m}m" else "${m}m"
 }
 
 private const val POLL_MS = 500L

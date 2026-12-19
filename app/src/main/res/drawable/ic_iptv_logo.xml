@@ -8,16 +8,16 @@
 
     <path
         android:pathData="M50,50 m-46,0 a46,46 0 1,0 92,0 a46,46 0 1,0 -92,0"
-        android:strokeColor="#335E9BFF"
+        android:strokeColor="#33FF3B5C"
         android:strokeWidth="1"
         android:fillColor="#00000000" />
     <path
         android:pathData="M50,50 m-36,0 a36,36 0 1,0 72,0 a36,36 0 1,0 -72,0"
-        android:strokeColor="#665E9BFF"
+        android:strokeColor="#73FF3B5C"
         android:strokeWidth="1.5"
         android:fillColor="#00000000" />
 
-    <path android:pathData="M38,28 L38,72 L74,50 Z">
+    <path android:pathData="M38,33 C38,29.6 41.7,27.5 44.6,29.3 L72.2,46.6 C74.9,48.3 74.9,51.7 72.2,53.4 L44.6,70.7 C41.7,72.5 38,70.4 38,67 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:startX="38"
@@ -25,8 +25,8 @@
                 android:endX="74"
                 android:endY="72"
                 android:type="linear">
-                <item android:offset="0.0" android:color="#FF9CC3FF" />
-                <item android:offset="1.0" android:color="#FF3B7EE0" />
+                <item android:offset="0.0" android:color="#FFFF7A91" />
+                <item android:offset="1.0" android:color="#FFE0244A" />
             </gradient>
         </aapt:attr>
     </path>

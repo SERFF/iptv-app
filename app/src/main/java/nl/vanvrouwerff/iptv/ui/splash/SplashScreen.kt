@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -41,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import nl.vanvrouwerff.iptv.R
+import nl.vanvrouwerff.iptv.ui.components.ArtBackdrop
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
 
 /**
@@ -50,8 +50,7 @@ import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
  * Welcome screen before the real route is known.
  *
  * Anatomy:
- *  - Ambient radial gradient backdrop matching the Channels screen so the swap
- *    to the real UI doesn't feel like a cut.
+ *  - The same picture as the welcome and profile screens.
  *  - Logo that fades + gently eases in from a slight shrink.
  *  - "Kanalen worden geladen…" caption on a short delay so users on a genuinely
  *    fast start aren't told the app was loading at all.
@@ -64,28 +63,14 @@ fun SplashScreen(message: String? = null) {
             .fillMaxSize()
             .background(IptvPalette.BackgroundDeep),
     ) {
-        // Ambient accent glow — identical to the Channels screen backdrop so the
-        // crossfade into the real UI feels like a continuation, not a cut.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            IptvPalette.AccentDeep.copy(alpha = 0.28f),
-                            IptvPalette.BackgroundDeep,
-                        ),
-                        radius = 1600f,
-                    )
-                )
-        )
+        ArtBackdrop()
 
         // Entry animation: slight zoom-in + fade so the logo "settles" on screen
         // rather than popping. Kept short (320 ms) so on fast starts the splash
         // doesn't feel sluggish.
         var entered by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { entered = true }
-        val enterProgress by animateFloatAsState(
+        val enterProgress = animateFloatAsState(
             targetValue = if (entered) 1f else 0f,
             animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
             label = "splash-enter",
@@ -94,8 +79,11 @@ fun SplashScreen(message: String? = null) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(enterProgress)
-                .scale(0.96f + 0.04f * enterProgress),
+                .graphicsLayer {
+                    alpha = enterProgress.value
+                    scaleX = 0.96f + 0.04f * enterProgress.value
+                    scaleY = scaleX
+                },
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

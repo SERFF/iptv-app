@@ -24,4 +24,11 @@ class SourceSetupTest {
         assertEquals("jan", form["username"])
         assertEquals("a&b c", form["password"])
     }
+
+    @Test
+    fun `fingerprint follows the account, not the password`() {
+        val a = SourceConfig.Xtream("http://host.tv", "user", "oud")
+        assertEquals(a.fingerprint(), SourceConfig.Xtream("http://HOST.tv/", "user", "nieuw").fingerprint())
+        org.junit.Assert.assertNotEquals(a.fingerprint(), SourceConfig.Xtream("http://host.tv", "ander", "oud").fingerprint())
+    }
 }

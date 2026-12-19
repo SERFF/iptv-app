@@ -36,6 +36,14 @@ class ComputeNextUpTest {
     }
 
     @Test
+    fun waitingEpisodeIsNotAResume() {
+        val next = computeNextUp(seasons, listOf(progress("xt-episode:1-2", 1, 100_000, at = 2)))!!
+        assertEquals("xt-episode:1-2", next.episode.id)
+        assertFalse(next.isResume)
+        assertEquals(0L, next.resumeMs)
+    }
+
+    @Test
     fun resumesMostRecentUnfinishedEpisode() {
         val next = computeNextUp(
             seasons,

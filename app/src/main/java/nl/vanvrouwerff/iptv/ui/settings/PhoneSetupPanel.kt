@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,7 +42,7 @@ import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
  * screen and stops it again when the panel leaves the composition.
  */
 @Composable
-fun PhoneSetupPanel(qrSize: Dp = 150.dp, modifier: Modifier = Modifier) {
+fun PhoneSetupPanel(modifier: Modifier = Modifier, qrSize: Dp = 160.dp, compact: Boolean = false) {
     var url by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) {
         url = PhoneSetupServer.start()
@@ -49,40 +50,63 @@ fun PhoneSetupPanel(qrSize: Dp = 150.dp, modifier: Modifier = Modifier) {
     }
     val qr = remember(url) { url?.let { encodeQr(it) } }
 
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        if (qr != null) {
-            Image(
-                bitmap = qr,
-                contentDescription = stringResource(R.string.phone_setup_title),
-                filterQuality = FilterQuality.None,
-                modifier = Modifier
-                    .size(qrSize)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White)
-                    .padding(8.dp),
-            )
+    if (compact) {
+        Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+            QrImage(qr, qrSize)
             Spacer(Modifier.width(20.dp))
+            PanelText(url, Modifier.weight(1f, fill = false))
         }
-        Column {
+    } else {
+        Column(
+            modifier = modifier
+                .clip(RoundedCornerShape(18.dp))
+                .background(IptvPalette.SurfaceLift.copy(alpha = 0.85f))
+                .padding(18.dp),
+        ) {
+            QrImage(qr, qrSize)
+            Spacer(Modifier.height(14.dp))
+            PanelText(url)
+        }
+    }
+}
+
+@Composable
+private fun QrImage(qr: ImageBitmap?, size: Dp) {
+    if (qr == null) return
+    Image(
+        bitmap = qr,
+        contentDescription = stringResource(R.string.phone_setup_title),
+        filterQuality = FilterQuality.None,
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White)
+            .padding(10.dp),
+    )
+}
+
+@Composable
+private fun PanelText(url: String?, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        Text(
+            text = stringResource(R.string.phone_setup_title),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = IptvPalette.TextPrimary,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = stringResource(if (url != null) R.string.phone_setup_body else R.string.phone_setup_offline),
+            style = MaterialTheme.typography.bodySmall,
+            color = IptvPalette.TextSecondary,
+        )
+        url?.let {
+            Spacer(Modifier.height(6.dp))
             Text(
-                text = stringResource(R.string.phone_setup_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                // Doesn't fit on one line; break it where a reader would.
+                text = it.removePrefix("http://").replace("/", "\n/"),
+                style = MaterialTheme.typography.labelMedium,
                 color = IptvPalette.TextPrimary,
             )
-            Text(
-                text = if (url != null) stringResource(R.string.phone_setup_body) else stringResource(R.string.phone_setup_offline),
-                style = MaterialTheme.typography.bodySmall,
-                color = IptvPalette.TextSecondary,
-                modifier = Modifier.width(360.dp),
-            )
-            url?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = IptvPalette.AccentSoft,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
         }
     }
 }

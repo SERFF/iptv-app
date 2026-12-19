@@ -8,20 +8,18 @@ import kotlinx.serialization.json.jsonPrimitive
 import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.m3u.M3uParser
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
+import nl.vanvrouwerff.iptv.data.remote.HttpStatusException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import java.io.IOException
 import java.io.InputStream
-import java.net.ConnectException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 
 /** Outcome of "Verbinding testen" in Instellingen. */
 sealed interface SourceTestResult {
     data class Ok(val live: Int, val movies: Int, val series: Int) : SourceTestResult
-    data class Failed(val reason: Reason, val detail: String? = null) : SourceTestResult
+    data class Failed(val reason: Reason, val cause: Throwable? = null) : SourceTestResult
 
-    enum class Reason { BadLogin, HostUnreachable, Timeout, HttpError, NotAPlaylist, Other }
+    enum class Reason { BadLogin, NotAPlaylist, Network }
 }
 
 /**
@@ -37,16 +35,10 @@ object SourceTester {
                 is SourceConfig.Xtream -> testXtream(source)
                 is SourceConfig.M3u -> testM3u(source)
             }
-        } catch (e: UnknownHostException) {
-            SourceTestResult.Failed(SourceTestResult.Reason.HostUnreachable, e.message)
-        } catch (e: ConnectException) {
-            SourceTestResult.Failed(SourceTestResult.Reason.HostUnreachable, e.message)
-        } catch (e: SocketTimeoutException) {
-            SourceTestResult.Failed(SourceTestResult.Reason.Timeout, e.message)
         } catch (e: IOException) {
-            SourceTestResult.Failed(SourceTestResult.Reason.Other, e.message)
+            SourceTestResult.Failed(SourceTestResult.Reason.Network, e)
         } catch (e: IllegalArgumentException) {
-            SourceTestResult.Failed(SourceTestResult.Reason.Other, e.message)
+            SourceTestResult.Failed(SourceTestResult.Reason.Network, e)
         }
     }
 
@@ -68,7 +60,7 @@ object SourceTester {
                 return SourceTestResult.Failed(SourceTestResult.Reason.BadLogin)
             }
             if (!response.isSuccessful) {
-                return SourceTestResult.Failed(SourceTestResult.Reason.HttpError, "HTTP ${response.code}")
+                return SourceTestResult.Failed(SourceTestResult.Reason.Network, HttpStatusException(response.code))
             }
             val body = response.body?.string().orEmpty()
             val auth = runCatching {
@@ -94,7 +86,7 @@ object SourceTester {
                 return SourceTestResult.Failed(SourceTestResult.Reason.BadLogin)
             }
             if (!response.isSuccessful) {
-                return SourceTestResult.Failed(SourceTestResult.Reason.HttpError, "HTTP ${response.code}")
+                return SourceTestResult.Failed(SourceTestResult.Reason.Network, HttpStatusException(response.code))
             }
             val channels = response.body?.charStream()?.buffered()?.useLines { M3uParser.parse(it) }.orEmpty()
             if (channels.isEmpty()) return SourceTestResult.Failed(SourceTestResult.Reason.NotAPlaylist)

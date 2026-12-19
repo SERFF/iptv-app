@@ -20,19 +20,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import nl.vanvrouwerff.iptv.IptvApp
-import nl.vanvrouwerff.iptv.data.db.SeriesInfoCacheEntity
-import nl.vanvrouwerff.iptv.data.remote.HttpClient
+import nl.vanvrouwerff.iptv.R
+import nl.vanvrouwerff.iptv.data.DisplayNames
+import nl.vanvrouwerff.iptv.data.remote.NetErrors
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
-import nl.vanvrouwerff.iptv.data.xtream.XtreamApi
-import nl.vanvrouwerff.iptv.data.xtream.XtreamUrls
-import nl.vanvrouwerff.iptv.data.xtream.XtreamEpisode
-import nl.vanvrouwerff.iptv.data.xtream.XtreamSeriesInfoResponse
 
 data class Episode(
     /** Unique ID across app: "xt-episode:{episodeId}". */
@@ -110,6 +102,12 @@ class SeriesDetailViewModel : ViewModel() {
 
     private var loadedSeriesId: String? = null
 
+    fun retry() {
+        val id = loadedSeriesId ?: return
+        loadedSeriesId = null
+        load(id)
+    }
+
     /** Scope of the current [load]; cancelled on the next load so stale results can't land. */
     private var loadScope: CoroutineScope? = null
 
@@ -123,10 +121,11 @@ class SeriesDetailViewModel : ViewModel() {
 
         val channelId = "xt-series:$seriesId"
         val seed = preview?.takeIf { it.id == channelId }
+        val previous = _state.value.takeIf { it.seriesChannelId == channelId }
         _state.value = SeriesDetailState(
             seriesChannelId = channelId,
-            title = seed?.name.orEmpty(),
-            cover = seed?.logoUrl,
+            title = seed?.name ?: previous?.title.orEmpty(),
+            cover = seed?.logoUrl ?: previous?.cover,
         )
         userPickedSeason = false
 
@@ -141,22 +140,19 @@ class SeriesDetailViewModel : ViewModel() {
             val fallback = dao.getChannelById(channelId)
             _state.update {
                 it.copy(
-                    title = fallback?.name ?: it.title,
+                    title = fallback?.name?.let(DisplayNames::clean) ?: it.title,
                     cover = fallback?.logoUrl ?: it.cover,
                 )
             }
 
             val config = app.settings.sourceConfig.first() as? SourceConfig.Xtream
             if (config == null) {
-                _state.update { it.copy(loading = false, error = "Geen Xtream-bron.") }
+                _state.update { it.copy(loading = false, error = app.getString(R.string.series_needs_xtream)) }
                 return@launch
             }
 
             val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    val raw = loadSeriesInfoCachedOrFetch(seriesId, config)
-                    buildSeasons(raw, config)
-                }
+                withContext(Dispatchers.IO) { app.seriesRepository.load(seriesId, config) }
             }
 
             result.fold(
@@ -165,7 +161,7 @@ class SeriesDetailViewModel : ViewModel() {
                         prev.copy(
                             loading = false,
                             error = null,
-                            title = meta?.name?.takeIf { it.isNotBlank() } ?: prev.title,
+                            title = meta?.name?.takeIf { it.isNotBlank() }?.let(DisplayNames::clean) ?: prev.title,
                             cover = meta?.cover?.takeIf { it.isNotBlank() } ?: prev.cover,
                             plot = meta?.plot?.takeIf { it.isNotBlank() },
                             genre = meta?.genre?.takeIf { it.isNotBlank() },
@@ -180,7 +176,7 @@ class SeriesDetailViewModel : ViewModel() {
                 },
                 onFailure = { err ->
                     _state.update {
-                        it.copy(loading = false, error = err.message ?: "Laden mislukt")
+                        it.copy(loading = false, error = NetErrors.describe(app, err))
                     }
                 },
             )
@@ -247,103 +243,7 @@ class SeriesDetailViewModel : ViewModel() {
         }
     }
 
-    private suspend fun loadSeriesInfoCachedOrFetch(
-        seriesId: String,
-        config: SourceConfig.Xtream,
-    ): XtreamSeriesInfoResponse {
-        val now = System.currentTimeMillis()
-        val cache = dao.getSeriesInfoCache(seriesId)
-        if (cache != null && now - cache.fetchedAt < SERIES_CACHE_TTL_MS) {
-            runCatching {
-                return HttpClient.json.decodeFromString(
-                    XtreamSeriesInfoResponse.serializer(),
-                    cache.payloadJson,
-                )
-            }
-            // Fall through to a fresh fetch if the cached payload is somehow corrupt.
-        }
-
-        val api = HttpClient.retrofitFor(config.host).create(XtreamApi::class.java)
-        val raw = api.getSeriesInfo(config.username, config.password, seriesId = seriesId)
-        val payload = runCatching {
-            HttpClient.json.encodeToString(XtreamSeriesInfoResponse.serializer(), raw)
-        }.getOrNull()
-        if (payload != null) {
-            dao.putSeriesInfoCache(
-                SeriesInfoCacheEntity(
-                    seriesId = seriesId,
-                    payloadJson = payload,
-                    fetchedAt = now,
-                ),
-            )
-        }
-        return raw
-    }
-
-    private fun buildSeasons(
-        raw: nl.vanvrouwerff.iptv.data.xtream.XtreamSeriesInfoResponse,
-        config: SourceConfig.Xtream,
-    ): Pair<nl.vanvrouwerff.iptv.data.xtream.XtreamSeriesInfoMeta?, List<SeriesSeason>> {
-        val episodesJson = raw.episodes
-        val groupedByKey: Map<String, List<XtreamEpisode>> = when (episodesJson) {
-            is JsonObject -> episodesJson.entries.associate { (season, arr) ->
-                season to HttpClient.json.decodeFromJsonElement(
-                    ListSerializer(XtreamEpisode.serializer()),
-                    arr,
-                )
-            }
-            else -> emptyMap()
-        }
-
-        // Map season-number-as-string to domain seasons. Sort ascending by number, episodes
-        // within each season sorted by episode number too — providers aren't consistent.
-        val seasonMetaByNumber = raw.seasons.associateBy { s -> s.seasonNumber.asInt(0) }
-        val seasons = groupedByKey.mapNotNull { (seasonKey, episodes) ->
-            val seasonNum = seasonKey.toIntOrNull() ?: return@mapNotNull null
-            val label = seasonMetaByNumber[seasonNum]?.name?.takeIf { it.isNotBlank() }
-                ?: "Seizoen $seasonNum"
-            val mapped = episodes.mapNotNull { ep -> mapEpisode(ep, seasonNum, config) }
-                .sortedBy { it.episodeNumber }
-            SeriesSeason(number = seasonNum, label = label, episodes = mapped)
-        }.sortedBy { it.number }
-
-        return raw.info to seasons
-    }
-
-    private fun mapEpisode(
-        ep: XtreamEpisode,
-        seasonNumber: Int,
-        config: SourceConfig.Xtream,
-    ): Episode? {
-        val rawId = ep.id.asScalarString().ifBlank { return null }
-        val ext = ep.containerExtension?.takeIf { it.isNotBlank() } ?: "mp4"
-        val url = XtreamUrls.stream(config.host, "series", config.username, config.password, "$rawId.$ext")
-        val epNum = ep.episodeNum?.asInt(0) ?: 0
-        val title = ep.title?.takeIf { it.isNotBlank() } ?: "Aflevering $epNum"
-        return Episode(
-            id = "xt-episode:$rawId",
-            rawId = rawId,
-            seasonNumber = seasonNumber,
-            episodeNumber = epNum,
-            title = title,
-            streamUrl = url,
-            coverUrl = ep.info?.movieImage?.takeIf { it.isNotBlank() },
-            plot = ep.info?.plot?.takeIf { it.isNotBlank() },
-            durationSecs = ep.info?.durationSecs ?: 0L,
-            airDate = (ep.info?.airDate ?: ep.info?.releaseDate)?.takeIf { it.isNotBlank() },
-        )
-    }
-
-    private fun JsonElement.asScalarString(): String =
-        (this as? JsonPrimitive)?.contentOrNull ?: toString().trim('"')
-
-    private fun JsonElement?.asInt(default: Int): Int {
-        val s = (this as? JsonPrimitive)?.contentOrNull ?: return default
-        return s.toIntOrNull() ?: default
-    }
-
     private companion object {
-        const val SERIES_CACHE_TTL_MS: Long = 24L * 3_600_000L
         /** Mirrors the screen-side constant: an episode counts as "bekeken" at 95 %. */
         const val WATCHED_FRACTION = 0.95f
         const val PROGRESS_QUERY_CHUNK = 500
@@ -372,10 +272,13 @@ internal fun computeNextUp(
         latest.positionMs.toFloat() / latest.durationMs >= NEXT_UP_WATCHED_FRACTION
     if (!finished) {
         val (ep, season) = ordered[index]
-        return NextUp(ep, season, latest.positionMs, isResume = true)
+        // An episode that only waits in "Verder kijken" has a token position of a millisecond.
+        val started = latest.positionMs > NEXT_UP_TOKEN_MS
+        return NextUp(ep, season, if (started) latest.positionMs else 0L, isResume = started)
     }
     val next = ordered.getOrNull(index + 1) ?: first
     return NextUp(next.first, next.second, 0L, isResume = false)
 }
 
 private const val NEXT_UP_WATCHED_FRACTION = 0.95f
+private const val NEXT_UP_TOKEN_MS = 1L

@@ -1,5 +1,15 @@
 package nl.vanvrouwerff.iptv.ui.channels
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Star
+import nl.vanvrouwerff.iptv.ui.components.rememberClock
+import nl.vanvrouwerff.iptv.ui.components.ProfileAvatar
 import nl.vanvrouwerff.iptv.data.DisplayNames
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -8,18 +18,15 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -40,11 +47,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
+import androidx.tv.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -55,15 +63,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.focusGroup
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -85,7 +94,6 @@ import androidx.tv.foundation.lazy.list.TvLazyColumn
 import androidx.tv.foundation.lazy.list.TvLazyRow
 import androidx.tv.foundation.lazy.list.items
 import androidx.tv.foundation.lazy.list.itemsIndexed
-import androidx.tv.material3.Button
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -95,12 +103,38 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import nl.vanvrouwerff.iptv.IptvApp
 import nl.vanvrouwerff.iptv.R
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.tv.foundation.PivotOffsets
+import nl.vanvrouwerff.iptv.ui.components.AppButton
+import nl.vanvrouwerff.iptv.ui.components.ChannelLogo
+import nl.vanvrouwerff.iptv.ui.components.LocalWatchedIds
+import nl.vanvrouwerff.iptv.ui.components.AppIconButton
+import nl.vanvrouwerff.iptv.ui.components.ButtonTone
+import nl.vanvrouwerff.iptv.ui.components.EnterTransition
+import nl.vanvrouwerff.iptv.ui.components.Motion
+import nl.vanvrouwerff.iptv.ui.components.StateMessage
+import nl.vanvrouwerff.iptv.ui.components.TvTextField
+import nl.vanvrouwerff.iptv.ui.components.rememberKenBurns
+import nl.vanvrouwerff.iptv.ui.components.scaledBy
 import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbCatalogueMatcher
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbClient
 import nl.vanvrouwerff.iptv.ui.theme.FocusStyle
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
+import nl.vanvrouwerff.iptv.ui.theme.avatarTextColor
 import nl.vanvrouwerff.iptv.ui.theme.tvFocus
 
 /**
@@ -137,6 +171,7 @@ private val Tabs = listOf(
 fun ChannelsScreen(
     onOpenSettings: () -> Unit,
     onOpenProfiles: () -> Unit,
+    onExit: () -> Unit,
     onOpenCategories: (ContentType, String?) -> Unit = { _, _ -> },
     onOpenGuide: () -> Unit = {},
     onPlay: (Channel, List<Channel>) -> Unit,
@@ -147,14 +182,8 @@ fun ChannelsScreen(
     val state by vm.state.collectAsState()
     val hoverChannel by vm.settledHoverChannel.collectAsState()
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(IptvPalette.BackgroundDeep),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
-            AmbientBackdrop()
-
             when {
                 // Keep the skeleton up while the first refresh is still running. Room emits
                 // mid-bulk-insert with only a handful of rows, which — combined with the
@@ -187,6 +216,7 @@ fun ChannelsScreen(
                     onOpenGuide = onOpenGuide,
                     onOpenSettings = onOpenSettings,
                     onOpenProfiles = onOpenProfiles,
+                    onExit = onExit,
                     onRefresh = vm::refresh,
                     onPlay = onPlay,
                     onPlayDirect = onPlayDirect,
@@ -195,6 +225,7 @@ fun ChannelsScreen(
                     onSetManaging = vm::setManagingFavorites,
                     onRemoveFromContinue = vm::removeFromContinueWatching,
                     onMarkWatched = vm::markWatched,
+                    onToggleReminder = vm::toggleReminder,
                     onToggleFavorite = vm::toggleFavorite,
                     onMoveFavorite = vm::moveFavorite,
                     onSearchChange = vm::setSearchQuery,
@@ -204,23 +235,6 @@ fun ChannelsScreen(
             }
         }
     }
-}
-
-@Composable
-private fun AmbientBackdrop() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        IptvPalette.AccentDeep.copy(alpha = 0.28f),
-                        IptvPalette.BackgroundDeep,
-                    ),
-                    radius = 1600f,
-                )
-            )
-    )
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -235,6 +249,7 @@ private fun NetflixLayout(
     onOpenGuide: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenProfiles: () -> Unit,
+    onExit: () -> Unit,
     onRefresh: () -> Unit,
     onPlay: (Channel, List<Channel>) -> Unit,
     onPlayDirect: (Channel) -> Unit,
@@ -243,6 +258,7 @@ private fun NetflixLayout(
     onSetManaging: (Boolean) -> Unit,
     onRemoveFromContinue: (String) -> Unit,
     onMarkWatched: (String) -> Unit,
+    onToggleReminder: (ProgrammeHit) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onMoveFavorite: (String, Int) -> Unit,
     onSearchChange: (String) -> Unit,
@@ -280,9 +296,40 @@ private fun NetflixLayout(
 
     // BACK while the search bar is open: close it and clear the query so we return to
     // the rails view in a clean state rather than leaving stale results behind.
-    BackHandler(enabled = searchVisible) {
+    var searchReturnId by remember { mutableStateOf<String?>(null) }
+    val openSearch: () -> Unit = {
+        searchReturnId = focusController.focusedCard?.id
+        searchVisible = true
+    }
+    val closeSearch: () -> Unit = {
         searchVisible = false
         onSearchChange("")
+        // The focused field or result disappears with the search; go back to the card the
+        // viewer came from, or else to the tabs, once the rails are there again.
+        scope.launch {
+            val id = searchReturnId
+            repeat(SEARCH_RETURN_FRAMES) {
+                androidx.compose.runtime.withFrameNanos { }
+                if (id != null && focusController.refocus(id)) return@launch
+            }
+            runCatching { tabFocusRequester.requestFocus() }
+        }
+    }
+    BackHandler(enabled = searchVisible, onBack = closeSearch)
+
+    BackHandler(enabled = state.managingFavorites && contextTarget == null) { onSetManaging(false) }
+
+    // On the top bar BACK leaves the app, but only when pressed twice: one press too many on
+    // the way up from a deep rail shouldn't throw the viewer out.
+    var exitArmed by remember { mutableStateOf(false) }
+    LaunchedEffect(exitArmed) {
+        if (exitArmed) {
+            kotlinx.coroutines.delay(EXIT_WINDOW_MS)
+            exitArmed = false
+        }
+    }
+    BackHandler(enabled = topBarHasFocus && !searchVisible && !state.managingFavorites && contextTarget == null) {
+        if (exitArmed) onExit() else exitArmed = true
     }
 
     // BACK anywhere inside the rails (hero, posters, any scroll position): snap the list
@@ -324,7 +371,7 @@ private fun NetflixLayout(
                     android.view.KeyEvent.KEYCODE_SEARCH,
                     android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
                     android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                        searchVisible = true
+                        openSearch()
                         true
                     }
                     else -> false
@@ -336,10 +383,11 @@ private fun NetflixLayout(
             onSelect = onSelectType,
             onOpenSettings = onOpenSettings,
             onOpenProfiles = onOpenProfiles,
-            onOpenSearch = { searchVisible = true },
+            onOpenSearch = openSearch,
             onOpenCategories = { onOpenCategories(state.selectedType, null) },
             onOpenGuide = onOpenGuide.takeIf { state.selectedType == ContentType.TV },
             onRefresh = onRefresh,
+            onManageChannels = { onSetManaging(true) }.takeIf { state.selectedType == ContentType.TV && !state.managingFavorites },
             refreshing = state.refreshing,
             lastRefreshAtMs = state.lastRefreshAtMs,
             error = state.error,
@@ -353,14 +401,12 @@ private fun NetflixLayout(
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    AnimatedContent(
-                        // Re-key on the managing flag so the manage view animates in cleanly.
-                        targetState = state.selectedType to state.managingFavorites,
-                        transitionSpec = {
-                            fadeIn(tween(240)) togetherWith fadeOut(tween(240))
-                        },
-                        label = "type-switch",
-                    ) { (type, managing) ->
+                    val type = state.selectedType
+                    val managing = state.managingFavorites
+                    val ready = managing || state.railsType == type
+                    // Enter-only and keyed: two live copies would share one scroll state and
+                    // one set of focus targets, and the old copy would already show new data.
+                    if (ready) androidx.compose.runtime.key(type, managing) { EnterTransition(offsetY = 18.dp) {
                         when {
                             type == ContentType.TV && managing ->
                                 ManageFavoritesView(
@@ -375,10 +421,7 @@ private fun NetflixLayout(
                                 focusController = focusController,
                                 hoverChannel = hoverChannel,
                                 searchVisible = searchVisible,
-                                onCloseSearch = {
-                                    searchVisible = false
-                                    onSearchChange("")
-                                },
+                                onCloseSearch = closeSearch,
                                 onPlay = onPlay,
                                 onPlayDirect = onPlayDirect,
                                 onOpenDetail = onOpenDetail,
@@ -386,20 +429,33 @@ private fun NetflixLayout(
                                 onSearchChange = onSearchChange,
                                 onRememberSearch = onRememberSearch,
                                 onClearRecents = onClearRecents,
-                                onStartManaging = { onSetManaging(true) }.takeIf { type == ContentType.TV },
                                 onSeeAll = { category -> onOpenCategories(type, category) },
                                 onContextMenu = { contextTarget = it },
+                                onToggleReminder = onToggleReminder,
                             )
                         }
-                    }
+                    } }
                 }
-                KeyHintStrip(
-                    state = state,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
+            }
+            KeyHintStrip(state = state, modifier = Modifier.align(Alignment.BottomCenter))
+            androidx.compose.animation.AnimatedVisibility(
+                visible = exitArmed,
+                enter = fadeIn(tween(Motion.QUICK)) + slideInVertically(tween(Motion.STANDARD, easing = Motion.Enter)) { it },
+                exit = fadeOut(tween(Motion.STANDARD)),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                Text(
+                    text = stringResource(R.string.exit_confirm),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = IptvPalette.BackgroundDeep,
+                    modifier = Modifier
+                        .padding(bottom = 28.dp)
+                        .background(Color.White, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 22.dp, vertical = 12.dp),
                 )
             }
             contextTarget?.let { target ->
-                val close = {
+                val close: () -> Unit = {
                     contextTarget = null
                     focusController.refocus(target.id)
                 }
@@ -415,6 +471,13 @@ private fun NetflixLayout(
                     onRemoveFromContinue = {
                         onRemoveFromContinue(target.id)
                         close()
+                        // The card is about to vanish, and the focus with it.
+                        scope.launch {
+                            kotlinx.coroutines.delay(REMOVED_CARD_MS)
+                            if (focusController.focusedCard == null && !topBarHasFocus) {
+                                runCatching { tabFocusRequester.requestFocus() }
+                            }
+                        }
                     },
                     onMarkWatched = {
                         onMarkWatched(target.id)
@@ -442,27 +505,26 @@ private fun KeyHintStrip(
     state: ChannelsUiState,
     modifier: Modifier = Modifier,
 ) {
-    val hints: List<Int> = when {
-        state.managingFavorites -> listOf(
-            R.string.keyhint_ok_toggle_favorite,
-            R.string.keyhint_back_exit,
-        )
-        state.selectedType == ContentType.TV -> listOf(
-            R.string.keyhint_ok_play,
-            R.string.keyhint_menu_favorites,
-            R.string.keyhint_search,
-        )
-        else -> listOf(
-            R.string.keyhint_ok_play,
-            R.string.keyhint_search,
-            R.string.keyhint_menu_settings,
-        )
+    val hints = listOf(R.string.keyhint_ok_play, R.string.keyhint_ok_hold, R.string.keyhint_search)
+    // Explains itself once per app start, then stays out of the way of the posters.
+    var visible by remember { mutableStateOf(!hintsShown) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(KEY_HINT_MS)
+        hintsShown = true
+        visible = false
     }
-    Row(
-        modifier = modifier
-            .padding(horizontal = 48.dp, vertical = 12.dp)
+    androidx.compose.animation.AnimatedVisibility(
+        // Manage mode explains itself in its own header.
+        visible = visible && !state.managingFavorites,
+        enter = fadeIn(tween(Motion.STANDARD)),
+        exit = fadeOut(tween(Motion.SLOW)),
+        modifier = modifier,
+    ) { Row(
+        modifier = Modifier
+            .padding(horizontal = 48.dp, vertical = 14.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(IptvPalette.SurfaceElevated.copy(alpha = 0.65f))
+            .background(IptvPalette.BackgroundDeep)
+            .border(1.dp, IptvPalette.Outline, RoundedCornerShape(999.dp))
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -470,14 +532,12 @@ private fun KeyHintStrip(
         hints.forEach { res ->
             Text(
                 text = stringResource(res),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = IptvPalette.TextSecondary,
-                    letterSpacing = 1.sp,
-                ),
+                style = MaterialTheme.typography.labelMedium,
+                color = IptvPalette.TextPrimary,
                 maxLines = 1,
             )
         }
-    }
+    } }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -497,9 +557,9 @@ private fun RailsView(
     onSearchChange: (String) -> Unit,
     onRememberSearch: () -> Unit = {},
     onClearRecents: () -> Unit = {},
-    onStartManaging: (() -> Unit)? = null,
     onSeeAll: (String) -> Unit = {},
     onContextMenu: (Channel) -> Unit = {},
+    onToggleReminder: (ProgrammeHit) -> Unit = {},
 ) {
     val rails = state.rails
     val hero = state.hero
@@ -510,31 +570,13 @@ private fun RailsView(
         ?: R.string.channels_empty
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (searchVisible || onStartManaging != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (searchVisible) {
-                    SearchBar(
-                        query = state.searchQuery,
-                        onQueryChange = onSearchChange,
-                        onClose = onCloseSearch,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                if (onStartManaging != null) {
-                    Spacer(Modifier.width(12.dp))
-                    Button(onClick = onStartManaging) {
-                        Text(
-                            stringResource(R.string.favorites_manage),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-            }
+        if (searchVisible) {
+            SearchBar(
+                query = state.searchQuery,
+                onQueryChange = onSearchChange,
+                onClose = onCloseSearch,
+                modifier = Modifier.padding(horizontal = 48.dp),
+            )
         }
 
         if (searchVisible && !state.isSearching && state.recentSearches.isNotEmpty()) {
@@ -549,9 +591,16 @@ private fun RailsView(
             searchVisible && state.isSearching -> SearchResultsView(
                 query = state.searchQuery,
                 results = state.searchResults,
+                programmes = state.programmeResults,
+                reminderKeys = state.reminderKeys,
+                nowPlayingByEpgId = state.nowPlayingByEpgId,
                 onPlay = { ch, list ->
                     onRememberSearch()
                     onPlay(ch, list)
+                },
+                onProgramme = { hit ->
+                    onRememberSearch()
+                    if (hit.isLive(System.currentTimeMillis())) onPlay(hit.channel, listOf(hit.channel)) else onToggleReminder(hit)
                 },
             )
             rails.isEmpty() || hero == null -> CenterMessage(stringResource(emptyRes))
@@ -561,19 +610,28 @@ private fun RailsView(
                     ChannelsUiState.POPULAR_NOW,
                     ChannelsUiState.MY_LIST,
                     ChannelsUiState.FAVORITES,
+                    ChannelsUiState.RECENT_CHANNELS,
                 )
                 val leadingRails = rails.filter { it.title in leadingTitles }
                 val categoryRails = rails.filter { it.title !in leadingTitles }
+                // The hero's buttons sit at its bottom edge; keep the list at the very top while
+                // they have focus, or the picture above them scrolls off the screen.
+                var heroHasFocus by remember { mutableStateOf(false) }
+                LaunchedEffect(heroHasFocus) {
+                    if (heroHasFocus) runCatching { railsListState.animateScrollToItem(0) }
+                }
                 TvLazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = railsListState,
-                contentPadding = PaddingValues(bottom = 48.dp),
+                pivotOffsets = PivotOffsets(parentFraction = if (heroHasFocus) 0.95f else RAIL_PIVOT),
+                contentPadding = PaddingValues(top = 2.dp, bottom = 64.dp),
                 verticalArrangement = Arrangement.spacedBy(28.dp),
             ) {
                 item {
                     HeroCarousel(
                         heroes = heroes,
                         isAtTop = { railsListState.firstVisibleItemIndex == 0 },
+                        onFocusChange = { heroHasFocus = it },
                         focusController = focusController,
                         hoverChannel = hoverChannel,
                         trailersEnabled = state.trailersAutoplay,
@@ -584,7 +642,9 @@ private fun RailsView(
                             when (ch.type) {
                                 ContentType.TV -> onPlay(ch, state.playableChannels)
                                 ContentType.MOVIE -> onPlayDirect(ch)
-                                ContentType.SERIES -> onOpenDetail(ch)
+                                // An episode from "Verder kijken" has no detail screen of its own.
+                                ContentType.SERIES ->
+                                    if (ch.id.startsWith("xt-episode:")) onPlayDirect(ch) else onOpenDetail(ch)
                             }
                         },
                         onMoreInfo = onOpenDetail,
@@ -661,14 +721,13 @@ private fun SearchBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Bar is only composed when the user has explicitly opened it from the top bar,
-    // so we grab focus and open the IME on first composition. No D-pad-traversal gating
-    // is needed here (unlike the older always-visible variant): if the bar is on screen,
-    // it is because the user asked to type.
+    // Only composed after the viewer asked to search, so it may open the keyboard at once.
     val focusRequester = remember { FocusRequester() }
     val context = LocalContext.current
-
-    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.withFrameNanos { }
+        runCatching { focusRequester.requestFocus() }
+    }
 
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -690,25 +749,21 @@ private fun SearchBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        androidx.compose.material3.OutlinedTextField(
+        TvTextField(
             value = query,
             onValueChange = onQueryChange,
-            singleLine = true,
+            label = stringResource(R.string.search_placeholder),
             leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = null,
-                    tint = IptvPalette.TextTertiary,
-                )
+                Icon(Icons.Filled.Search, contentDescription = null, tint = IptvPalette.TextSecondary)
             },
-            placeholder = {
-                androidx.compose.material3.Text(stringResource(R.string.search_placeholder))
-            },
-            modifier = Modifier
-                .weight(1f)
-                .focusRequester(focusRequester),
+            imeAction = ImeAction.Search,
+            startEditing = true,
+            modifier = Modifier.weight(1f).focusRequester(focusRequester),
         )
-        VoiceSearchButton(
+        AppIconButton(
+            icon = Icons.Filled.Mic,
+            description = stringResource(R.string.icon_desc_voice),
+            size = 48.dp,
             onClick = {
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(
@@ -733,34 +788,7 @@ private fun SearchBar(
                 }
             },
         )
-        Button(onClick = onClose) {
-            Text(
-                stringResource(R.string.search_clear),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun VoiceSearchButton(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceElevated,
-            contentColor = IptvPalette.TextSecondary,
-            focusedContainerColor = IptvPalette.Accent,
-            focusedContentColor = Color.White,
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Mic,
-            contentDescription = stringResource(R.string.icon_desc_voice),
-            modifier = Modifier.padding(10.dp).size(22.dp),
-        )
+        AppButton(text = stringResource(R.string.context_close), onClick = onClose)
     }
 }
 
@@ -833,17 +861,25 @@ private fun RecentChip(label: String, subtle: Boolean = false, onClick: () -> Un
 private fun SearchResultsView(
     query: String,
     results: List<Channel>,
+    programmes: List<ProgrammeHit>,
+    reminderKeys: Set<String>,
+    nowPlayingByEpgId: Map<String, NowPlaying>,
     onPlay: (Channel, List<Channel>) -> Unit,
+    onProgramme: (ProgrammeHit) -> Unit,
 ) {
-    if (results.isEmpty()) {
-        Box(
-            modifier = Modifier.fillMaxSize().padding(32.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = stringResource(R.string.search_empty, query),
-                style = MaterialTheme.typography.titleMedium,
-                color = IptvPalette.TextSecondary,
+    if (results.isEmpty() && programmes.isEmpty()) {
+        // Still typing or indexing: only say "niets" once the answer had time to arrive.
+        var settled by remember(query) { mutableStateOf(false) }
+        LaunchedEffect(query) {
+            kotlinx.coroutines.delay(900)
+            settled = true
+        }
+        if (settled) {
+            StateMessage(
+                icon = Icons.Outlined.SearchOff,
+                art = R.drawable.state_search,
+                title = stringResource(R.string.search_empty, query),
+                body = stringResource(R.string.search_empty_hint),
             )
         }
         return
@@ -860,12 +896,26 @@ private fun SearchResultsView(
         contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        fun programmeRows() {
+            if (programmes.isEmpty()) return
+            item(key = "header_programmes") { SearchHeading(stringResource(R.string.search_section_programmes, programmes.size)) }
+            items(programmes.chunked(PROGRAMME_COLUMNS), key = { row -> "programme_${row.first().key}" }) { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    row.forEach { hit ->
+                        ProgrammeCard(hit, reminded = hit.key in reminderKeys, onClick = { onProgramme(hit) })
+                    }
+                }
+            }
+        }
+        // A station called what was typed comes first, then what's on, then films and series.
+        if (sections.firstOrNull()?.first != ContentType.TV) programmeRows()
         sections.forEach { (type, sectionItems) ->
             val columns = if (type == ContentType.TV) 4 else 5
+            val gap = 16.dp
             val playable = sectionItems.filter { it.streamUrl != null }
             item(key = "header_${type.name}") {
-                Text(
-                    text = stringResource(
+                SearchHeading(
+                    stringResource(
                         when (type) {
                             ContentType.TV -> R.string.search_section_tv
                             ContentType.MOVIE -> R.string.search_section_movies
@@ -873,26 +923,24 @@ private fun SearchResultsView(
                         },
                         sectionItems.size,
                     ),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = IptvPalette.TextPrimary,
-                    ),
-                    modifier = Modifier.padding(top = 8.dp),
                 )
             }
             items(sectionItems.chunked(columns), key = { row -> "${type.name}_${row.first().id}" }) { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     row.forEach { channel ->
                         when (type) {
                             ContentType.TV -> LogoCard(
                                 channel = channel,
-                                progressFraction = null,
+                                width = SEARCH_LOGO_WIDTH,
+                                progressFraction = channel.epgChannelId?.let { nowPlayingByEpgId[it]?.progress },
+                                nowPlaying = channel.epgChannelId?.let { nowPlayingByEpgId[it]?.title },
                                 onClick = {
                                     if (channel.streamUrl != null) onPlay(channel, playable)
                                 },
                             )
                             ContentType.MOVIE, ContentType.SERIES -> PosterCard(
                                 channel = channel,
+                                width = SEARCH_POSTER_WIDTH,
                                 progressFraction = null,
                                 // Series cards have a null streamUrl but must still propagate —
                                 // the outer router takes them to the detail screen.
@@ -901,6 +949,75 @@ private fun SearchResultsView(
                         }
                     }
                 }
+            }
+            if (type == ContentType.TV) programmeRows()
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun SearchHeading(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, color = IptvPalette.TextPrimary),
+        modifier = Modifier.padding(top = 8.dp),
+    )
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun ProgrammeCard(hit: ProgrammeHit, reminded: Boolean, onClick: () -> Unit) {
+    val now = System.currentTimeMillis()
+    val live = hit.isLive(now)
+    val clock = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()) }
+    FocusableCard(width = PROGRAMME_CARD_WIDTH, height = 84.dp, onClick = onClick) { focused ->
+        Box(modifier = Modifier.fillMaxSize().background(IptvPalette.SurfaceElevated)) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ChannelLogo(
+                    name = hit.channel.name,
+                    url = hit.channel.logoUrl,
+                    textStyle = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.size(width = 56.dp, height = 44.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = hit.title,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = IptvPalette.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = hit.channel.name,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = IptvPalette.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = when {
+                            live -> stringResource(R.string.search_programme_live, clock.format(java.util.Date(hit.stopMs)))
+                            reminded -> stringResource(R.string.search_programme_reminded, clock.format(java.util.Date(hit.startMs)))
+                            focused -> stringResource(R.string.search_programme_remind, clock.format(java.util.Date(hit.startMs)))
+                            else -> stringResource(R.string.search_programme_later, clock.format(java.util.Date(hit.startMs)))
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (live || reminded) IptvPalette.Accent else IptvPalette.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (live) {
+                CardProgressBar(
+                    fraction = (now - hit.startMs).toFloat() / (hit.stopMs - hit.startMs).coerceAtLeast(1L),
+                    modifier = Modifier.align(Alignment.BottomStart),
+                )
             }
         }
     }
@@ -930,6 +1047,13 @@ private fun ManageFavoritesView(
     }
     val star = stringResource(R.string.favorites_marker)
 
+    // The button that opened this screen is gone now; without a new home the focus is lost.
+    val startFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.withFrameNanos { }
+        runCatching { startFocus.requestFocus() }
+    }
+
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -946,12 +1070,7 @@ private fun ManageFavoritesView(
                 color = IptvPalette.TextTertiary,
             )
             Spacer(Modifier.weight(1f))
-            Button(onClick = onDone) {
-                Text(
-                    stringResource(R.string.favorites_done),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-            }
+            AppButton(text = stringResource(R.string.favorites_done), onClick = onDone)
         }
 
         Spacer(Modifier.height(16.dp))
@@ -962,7 +1081,8 @@ private fun ManageFavoritesView(
                     .width(320.dp)
                     .fillMaxHeight()
                     .background(IptvPalette.SurfaceElevated, RoundedCornerShape(14.dp))
-                    .padding(vertical = 8.dp),
+                    .clip(RoundedCornerShape(14.dp)),
+                contentPadding = PaddingValues(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 item(key = "__order__") {
@@ -983,16 +1103,18 @@ private fun ManageFavoritesView(
                             orderMode = false
                             selectedCat = null
                         },
+                        modifier = if (categories.isEmpty()) Modifier.focusRequester(startFocus) else Modifier,
                     )
                 }
                 items(categories, key = { it }) { cat ->
                     CategoryItem(
-                        label = cat,
+                        label = DisplayNames.category(cat),
                         selected = !orderMode && selectedCat == cat,
                         onClick = {
                             orderMode = false
                             selectedCat = cat
                         },
+                        modifier = if (cat == categories.first()) Modifier.focusRequester(startFocus) else Modifier,
                     )
                 }
             }
@@ -1004,23 +1126,20 @@ private fun ManageFavoritesView(
                     inFavoriteOrder(tvChannels, state.favoriteIds)
                 }
                 if (favs.isEmpty()) {
-                    Box(
+                    StateMessage(
+                        icon = Icons.Outlined.Info,
+                        art = R.drawable.state_list,
+                        title = stringResource(R.string.favorites_empty_title),
+                        body = stringResource(R.string.favorites_empty_hint),
                         modifier = Modifier.weight(1f).fillMaxHeight(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.favorites_empty_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = IptvPalette.TextSecondary,
-                        )
-                    }
+                    )
                 } else {
                     val orderListState = androidx.tv.foundation.lazy.list.rememberTvLazyListState()
                     TvLazyColumn(
                         state = orderListState,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
-                        contentPadding = PaddingValues(bottom = 48.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 48.dp),
                     ) {
                         itemsIndexed(favs, key = { _, ch -> ch.id }) { index, ch ->
                             val moving = movingId == ch.id
@@ -1070,7 +1189,7 @@ private fun ManageFavoritesView(
                 TvLazyColumn(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(bottom = 48.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 48.dp),
                 ) {
                     items(visible, key = { it.id }) { ch ->
                         val isFav = ch.id in state.favoriteIds
@@ -1139,7 +1258,7 @@ private fun ChannelListRow(
             }
             channel.groupTitle?.let {
                 Text(
-                    text = DisplayNames.clean(it),
+                    text = DisplayNames.category(it),
                     style = MaterialTheme.typography.labelSmall,
                     color = IptvPalette.TextTertiary,
                     maxLines = 1,
@@ -1161,20 +1280,20 @@ private fun ChannelListRow(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-internal fun CategoryItem(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun CategoryItem(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(8.dp)
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) IptvPalette.Accent else Color.Transparent,
+            containerColor = if (selected) IptvPalette.AccentStrong else Color.Transparent,
             contentColor = if (selected) Color.White else IptvPalette.TextSecondary,
-            focusedContainerColor = if (selected) IptvPalette.Accent else FocusStyle.Fill,
+            focusedContainerColor = if (selected) IptvPalette.AccentStrong else FocusStyle.Fill,
             focusedContentColor = Color.White,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .onFocusChanged { focused = it.isFocused }
@@ -1192,7 +1311,7 @@ internal fun CategoryItem(label: String, selected: Boolean, onClick: () -> Unit)
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TopBar(
     selected: ContentType,
@@ -1202,6 +1321,7 @@ private fun TopBar(
     onOpenSearch: () -> Unit,
     onOpenCategories: () -> Unit,
     onOpenGuide: (() -> Unit)? = null,
+    onManageChannels: (() -> Unit)? = null,
     onRefresh: () -> Unit,
     refreshing: Boolean,
     lastRefreshAtMs: Long,
@@ -1215,19 +1335,24 @@ private fun TopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 48.dp, vertical = 20.dp)
-            .onFocusChanged { onFocusChanged(it.hasFocus) },
+            .padding(start = 48.dp, end = 48.dp, top = 22.dp, bottom = 14.dp)
+            .onFocusChanged { onFocusChanged(it.hasFocus) }
+            // ▲ from anywhere lands on the current tab instead of on whichever icon is nearest.
+            // Nothing above this bar; without this ▲ wanders sideways to a slightly taller button.
+            .onPreviewKeyEvent { it.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP }
+            .focusProperties {
+                enter = { if (it == FocusDirection.Up) selectedTabFocusRequester else FocusRequester.Default }
+            }
+            .focusGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = stringResource(R.string.app_name),
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontWeight = FontWeight.Black,
-                color = IptvPalette.Accent,
-                letterSpacing = 2.sp,
-            ),
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black, letterSpacing = 1.sp),
+            color = IptvPalette.Accent,
+            maxLines = 1,
         )
-        Spacer(Modifier.width(24.dp))
+        Spacer(Modifier.width(20.dp))
         Tabs.forEach { tab ->
             val isSelected = tab.type == selected
             TabPill(
@@ -1236,44 +1361,44 @@ private fun TopBar(
                 onClick = { onSelect(tab.type) },
                 focusRequester = if (isSelected) selectedTabFocusRequester else null,
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(4.dp))
         }
-        TabPill(
-            label = stringResource(R.string.categories_open),
-            selected = false,
-            onClick = onOpenCategories,
-        )
+        TabPill(label = stringResource(R.string.categories_open), selected = false, onClick = onOpenCategories)
         if (onOpenGuide != null) {
-            Spacer(Modifier.width(8.dp))
-            TabPill(
-                label = stringResource(R.string.guide_open),
-                selected = false,
-                onClick = onOpenGuide,
+            Spacer(Modifier.width(4.dp))
+            TabPill(label = stringResource(R.string.guide_open), selected = false, onClick = onOpenGuide)
+        }
+        // The status gets whatever is left and the buttons after it always keep their place:
+        // in a plain row the last one (Instellingen) was pushed off a 960dp screen.
+        Box(modifier = Modifier.weight(1f).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterEnd) {
+            SourceStatusPill(
+                refreshing = refreshing,
+                lastRefreshAtMs = lastRefreshAtMs,
+                error = error,
+                onClick = onRefresh,
             )
         }
-        Spacer(Modifier.weight(1f))
-        SourceStatusPill(
-            refreshing = refreshing,
-            lastRefreshAtMs = lastRefreshAtMs,
-            error = error,
-            onClick = onRefresh,
+        Text(
+            text = rememberClock().value,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = IptvPalette.TextSecondary,
         )
-        Spacer(Modifier.width(12.dp))
-        SearchChip(onClick = onOpenSearch)
-        Spacer(Modifier.width(12.dp))
-        if (activeProfileName != null) {
-            ProfileChip(
-                name = activeProfileName,
-                colorArgb = activeProfileColorArgb,
-                emoji = activeProfileEmoji,
-                onClick = onOpenProfiles,
-            )
-            Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(16.dp))
+        if (onManageChannels != null) {
+            AppIconButton(Icons.Filled.StarBorder, stringResource(R.string.favorites_manage), onManageChannels)
+            Spacer(Modifier.width(10.dp))
         }
-        SettingsChip(onClick = onOpenSettings)
+        AppIconButton(Icons.Filled.Search, stringResource(R.string.icon_desc_search), onOpenSearch)
+        Spacer(Modifier.width(10.dp))
+        if (activeProfileName != null) {
+            ProfileChip(activeProfileName, activeProfileColorArgb, activeProfileEmoji, onOpenProfiles)
+            Spacer(Modifier.width(10.dp))
+        }
+        AppIconButton(Icons.Filled.Settings, stringResource(R.string.channels_settings_hint), onOpenSettings)
     }
 }
 
+/** Only speaks up when something is going on: refreshing, failed, or a catalogue over a day old. */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun SourceStatusPill(
@@ -1282,34 +1407,32 @@ private fun SourceStatusPill(
     error: String?,
     onClick: () -> Unit,
 ) {
-    val (label, color) = when {
-        refreshing -> stringResource(R.string.status_refreshing) to IptvPalette.TextSecondary
-        error != null && lastRefreshAtMs == 0L ->
-            stringResource(R.string.status_error) to IptvPalette.Accent
-        lastRefreshAtMs == 0L -> stringResource(R.string.status_never) to IptvPalette.TextTertiary
-        else -> {
-            val ageMs = System.currentTimeMillis() - lastRefreshAtMs
-            val ageLabel = humanDuration(ageMs)
-            if (ageMs > STALE_THRESHOLD_MS) {
-                stringResource(R.string.status_stale, ageLabel) to IptvPalette.AccentSoft
-            } else {
-                stringResource(R.string.status_ok, ageLabel) to IptvPalette.TextSecondary
-            }
-        }
+    val ageMs = System.currentTimeMillis() - lastRefreshAtMs
+    val label = when {
+        refreshing -> stringResource(R.string.status_refreshing)
+        error != null -> stringResource(R.string.status_error)
+        lastRefreshAtMs == 0L -> stringResource(R.string.status_never)
+        ageMs > STALE_THRESHOLD_MS -> stringResource(R.string.status_stale, humanDuration(ageMs))
+        else -> return
     }
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(999.dp)
     Surface(
         onClick = { if (!refreshing) onClick() },
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
+        shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceElevated.copy(alpha = 0.6f),
-            contentColor = color,
-            focusedContainerColor = IptvPalette.SurfaceElevated,
+            containerColor = IptvPalette.SurfaceElevated.copy(alpha = 0.7f),
+            contentColor = if (error != null && !refreshing) IptvPalette.AccentSoft else IptvPalette.TextSecondary,
+            focusedContainerColor = FocusStyle.Fill,
             focusedContentColor = IptvPalette.TextPrimary,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        modifier = Modifier
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocus(focused, shape, FocusStyle.ChipScale),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (refreshing) {
@@ -1318,14 +1441,11 @@ private fun SourceStatusPill(
                     strokeWidth = 2.dp,
                     color = IptvPalette.Accent,
                 )
-                Spacer(Modifier.width(8.dp))
+            } else {
+                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                softWrap = false,
-            )
+            Spacer(Modifier.width(8.dp))
+            Text(text = label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1334,53 +1454,25 @@ private fun SourceStatusPill(
 @Composable
 private fun ProfileChip(name: String, colorArgb: Int?, emoji: String?, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.08f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "profile-scale",
-    )
-    // Initial letter rendered in the accent color as a tiny avatar circle.
+    val color = colorArgb?.let { Color(it) } ?: IptvPalette.AccentStrong
+    val description = stringResource(R.string.profile_current, name)
     Surface(
         onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
+        shape = ClickableSurfaceDefaults.shape(CircleShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceElevated.copy(alpha = 0.6f),
-            contentColor = IptvPalette.TextSecondary,
-            focusedContainerColor = IptvPalette.SurfaceElevated,
-            focusedContentColor = IptvPalette.TextPrimary,
+            containerColor = color,
+            contentColor = avatarTextColor(color),
+            focusedContainerColor = color,
+            focusedContentColor = avatarTextColor(color),
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
-            .scale(scale)
-            .onFocusChanged { focused = it.isFocused },
+            .size(40.dp)
+            .semantics { contentDescription = description }
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocus(focused, CircleShape, 1.1f),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(colorArgb?.let { Color(it) } ?: IptvPalette.Accent),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = emoji ?: name.take(1).uppercase(),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = name,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        ProfileAvatar(emoji, name, letterSize = MaterialTheme.typography.titleMedium.fontSize)
     }
 }
 
@@ -1415,9 +1507,9 @@ private fun TabPill(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) IptvPalette.Accent else Color.Transparent,
+            containerColor = if (selected) IptvPalette.AccentStrong else Color.Transparent,
             contentColor = if (selected) Color.White else IptvPalette.TextSecondary,
-            focusedContainerColor = if (selected) IptvPalette.Accent else FocusStyle.Fill,
+            focusedContainerColor = if (selected) IptvPalette.AccentStrong else FocusStyle.Fill,
             focusedContentColor = Color.White,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
@@ -1428,7 +1520,7 @@ private fun TabPill(
     ) {
         Text(
             text = label,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
             maxLines = 1,
             softWrap = false,
@@ -1438,82 +1530,15 @@ private fun TabPill(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun SearchChip(onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.08f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "search-scale",
-    )
-    // A single icon on a transparent pill reads as grey-on-grey against the ambient
-    // gradient; a filled pill with a bright tint makes it unambiguously a button.
-    // Tint on Icon is set explicitly — TV Surface's contentColor doesn't always
-    // propagate through LocalContentColor to child Icons.
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceElevated.copy(alpha = 0.6f),
-            contentColor = Color.White,
-            focusedContainerColor = IptvPalette.Accent,
-            focusedContentColor = Color.White,
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        modifier = Modifier
-            .scale(scale)
-            .onFocusChanged { focused = it.isFocused },
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Search,
-            contentDescription = stringResource(R.string.icon_desc_search),
-            tint = Color.White,
-            modifier = Modifier.padding(10.dp).size(22.dp),
-        )
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun SettingsChip(onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.08f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "settings-scale",
-    )
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = IptvPalette.TextSecondary,
-            focusedContainerColor = IptvPalette.SurfaceElevated,
-            focusedContentColor = IptvPalette.TextPrimary,
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        modifier = Modifier
-            .scale(scale)
-            .onFocusChanged { focused = it.isFocused },
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Settings,
-            contentDescription = stringResource(R.string.channels_settings_hint),
-            tint = if (focused) IptvPalette.TextPrimary else IptvPalette.TextSecondary,
-            modifier = Modifier.padding(10.dp).size(22.dp),
-        )
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
 private fun HeroCarousel(
     heroes: List<Channel>,
     isAtTop: () -> Boolean,
+    onFocusChange: (Boolean) -> Unit = {},
     focusController: RailFocusController? = null,
     hoverChannel: Channel? = null,
     trailersEnabled: Boolean = true,
     lastWatchedId: String?,
-    nowPlayingByEpgId: Map<String, String>,
+    nowPlayingByEpgId: Map<String, NowPlaying>,
     progressById: Map<String, Float>,
     onPlay: (Channel) -> Unit,
     onMoreInfo: (Channel) -> Unit,
@@ -1522,6 +1547,9 @@ private fun HeroCarousel(
     // Single focus requester shared across rotations so the Play button keeps focus.
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
+        // This item leaves and re-enters the list while scrolling; only the first time may it
+        // take the focus, or it snatches it from a card further down.
+        if (focusController != null && !focusController.claimInitialFocus()) return@LaunchedEffect
         if (focusController?.hasPendingRestore() == true) {
             // A rail card is about to reclaim focus. If it never shows up (catalogue
             // changed meanwhile), fall back to the hero so focus isn't lost.
@@ -1543,7 +1571,7 @@ private fun HeroCarousel(
         val observer = LifecycleEventObserver { _, event ->
             // Only when the user is at the top — deeper in the rails, grabbing the hero
             // would scroll them away from where they were.
-            if (event == Lifecycle.Event.ON_RESUME && isAtTop()) {
+            if (event == Lifecycle.Event.ON_RESUME && isAtTop() && focusController?.focusedCard == null) {
                 runCatching { focusRequester.requestFocus() }
             }
         }
@@ -1580,6 +1608,7 @@ private fun HeroCarousel(
     Box(
         modifier = Modifier.fillMaxWidth().onFocusChanged {
             heroFocused = it.hasFocus
+            onFocusChange(it.hasFocus)
             if (it.hasFocus) focusController?.onHeroFocused()
         },
     ) {
@@ -1592,7 +1621,7 @@ private fun HeroCarousel(
             HeroBanner(
                 channel = channel,
                 isLastWatched = channel.id == lastWatchedId,
-                nowPlaying = channel.epgChannelId?.let { nowPlayingByEpgId[it] },
+                nowPlaying = channel.epgChannelId?.let { nowPlayingByEpgId[it]?.title },
                 progressFraction = progressById[channel.id],
                 focusRequester = focusRequester,
                 hoverChannel = hoverChannel,
@@ -1623,13 +1652,13 @@ private fun HeroDots(total: Int, current: Int, modifier: Modifier = Modifier) {
     ) {
         repeat(total) { i ->
             val active = i == current
+            val width by animateDpAsState(if (active) 22.dp else 6.dp, tween(Motion.STANDARD, easing = Motion.Enter), label = "dot")
             Box(
                 modifier = Modifier
-                    .size(width = if (active) 20.dp else 6.dp, height = 6.dp)
+                    .size(width = width, height = 6.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(
-                        if (active) IptvPalette.Accent
-                        else IptvPalette.TextSecondary.copy(alpha = 0.45f),
+                        if (active) Color.White else Color.White.copy(alpha = 0.4f),
                     ),
             )
         }
@@ -1670,18 +1699,8 @@ private fun HeroBanner(
         return
     }
 
-    // Ken Burns — a slow, subtle scale that loops forever. The backdrop never sits still,
-    // giving the banner a cinematic feel without drifting enough to distract.
-    val infinite = rememberInfiniteTransition(label = "ken-burns")
-    val kenBurnsScale by infinite.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(KEN_BURNS_CYCLE_MS, easing = androidx.compose.animation.core.LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "ken-burns-scale",
-    )
+    // Read while drawing only: as a plain value it recomposed this whole banner every frame.
+    val kenBurns = rememberKenBurns()
 
     // Trailer state — after a short idle window on a MOVIE hero we crossfade the Ken Burns
     // backdrop into a muted YouTube trailer. Falls back silently if TMDB has no key or the
@@ -1717,7 +1736,7 @@ private fun HeroBanner(
             else -> null
         }
     }
-    val trailerAlpha by animateFloatAsState(
+    val trailerAlpha = animateFloatAsState(
         targetValue = if (trailerActive && trailerKey != null && hoverBackdrop == null) 1f else 0f,
         animationSpec = tween(600),
         label = "hero-trailer-alpha",
@@ -1741,7 +1760,7 @@ private fun HeroBanner(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .scale(kenBurnsScale),
+                    .scaledBy(kenBurns),
             )
         } else {
             Box(
@@ -1767,8 +1786,9 @@ private fun HeroBanner(
             }
         }
 
-        if (trailerKey != null && trailerAlpha > 0f) {
-            Box(modifier = Modifier.fillMaxSize().alpha(trailerAlpha)) {
+        val trailerShown by remember { androidx.compose.runtime.derivedStateOf { trailerAlpha.value > 0f } }
+        if (trailerKey != null && (trailerShown || trailerActive)) {
+            Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = trailerAlpha.value }) {
                 HeroTrailerPlayer(
                     youtubeKey = trailerKey!!,
                     modifier = Modifier.fillMaxSize(),
@@ -1829,22 +1849,20 @@ private fun HeroBanner(
                     AccentPill(text = stringResource(R.string.channels_last_watched))
                     Spacer(Modifier.height(16.dp))
                 }
-                channel.type == ContentType.TV && !nowPlaying.isNullOrBlank() -> {
-                    NowOnPill(title = nowPlaying)
-                    Spacer(Modifier.height(16.dp))
-                }
                 else -> Unit
             }
-            channel.groupTitle?.let {
+            channel.groupTitle?.takeIf { !channel.name.startsWith(it) }?.let {
                 Text(
-                    text = DisplayNames.clean(it).uppercase(),
+                    text = DisplayNames.category(it).uppercase(),
                     style = MaterialTheme.typography.labelMedium.copy(
-                        color = IptvPalette.TextTertiary,
-                        letterSpacing = 3.sp,
+                        color = IptvPalette.TextSecondary,
+                        letterSpacing = 2.sp,
                         fontWeight = FontWeight.SemiBold,
                     ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
             }
             Text(
                 text = channel.name,
@@ -1855,7 +1873,7 @@ private fun HeroBanner(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (progressFraction != null && progressFraction > 0f) {
+            if (progressFraction != null && progressFraction > MIN_VISIBLE_PROGRESS) {
                 Spacer(Modifier.height(14.dp))
                 Box(
                     modifier = Modifier
@@ -1893,73 +1911,37 @@ private fun HeroBanner(
                     }
                 },
             ) {
-                var playFocused by remember { mutableStateOf(false) }
-                Button(
+                AppButton(
+                    text = heroCtaLabel(channel.type, progressFraction),
+                    icon = Icons.Filled.PlayArrow,
+                    tone = ButtonTone.Primary,
+                    large = true,
                     onClick = onPlay,
                     modifier = Modifier
                         .focusRequester(activeFocus)
-                        .onFocusChanged {
-                            playFocused = it.isFocused
-                            if (it.isFocused) focusedButton = 0
-                        }
-                        .tvFocus(playFocused, RoundedCornerShape(999.dp), FocusStyle.ChipScale),
-                    colors = heroButtonColors(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.padding(start = 10.dp).size(22.dp),
-                    )
-                    Text(
-                        text = heroCtaLabel(channel.type, progressFraction),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        modifier = Modifier.padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-                    )
-                }
+                        .onFocusChanged { if (it.isFocused) focusedButton = 0 },
+                )
                 if (channel.type == ContentType.MOVIE) {
-                    Spacer(Modifier.width(12.dp))
-                    Button(
+                    Spacer(Modifier.width(14.dp))
+                    AppButton(
+                        text = stringResource(R.string.hero_more_info),
+                        icon = Icons.Outlined.Info,
+                        tone = ButtonTone.OnMedia,
+                        large = true,
                         onClick = onMoreInfo,
                         modifier = Modifier.onFocusChanged { if (it.isFocused) focusedButton = 1 },
-                        colors = androidx.tv.material3.ButtonDefaults.colors(
-                            containerColor = IptvPalette.SurfaceElevated.copy(alpha = 0.65f),
-                            contentColor = IptvPalette.TextPrimary,
-                            focusedContainerColor = Color.White,
-                            focusedContentColor = IptvPalette.BackgroundDeep,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = null,
-                            modifier = Modifier.padding(start = 10.dp).size(22.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.hero_more_info),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            modifier = Modifier.padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-                        )
-                    }
+                    )
                 }
                 if (showSound) {
-                    Spacer(Modifier.width(12.dp))
-                    Button(
+                    Spacer(Modifier.width(14.dp))
+                    AppIconButton(
+                        icon = if (trailerMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        description = stringResource(if (trailerMuted) R.string.hero_sound_on else R.string.hero_sound_off),
+                        tone = ButtonTone.OnMedia,
+                        size = 46.dp,
                         onClick = { trailerMuted = !trailerMuted },
                         modifier = Modifier.onFocusChanged { if (it.isFocused) focusedButton = 2 },
-                        colors = androidx.tv.material3.ButtonDefaults.colors(
-                            containerColor = IptvPalette.SurfaceElevated.copy(alpha = 0.65f),
-                            contentColor = IptvPalette.TextPrimary,
-                            focusedContainerColor = Color.White,
-                            focusedContentColor = IptvPalette.BackgroundDeep,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = if (trailerMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = stringResource(
-                                if (trailerMuted) R.string.hero_sound_on else R.string.hero_sound_off,
-                            ),
-                            modifier = Modifier.padding(horizontal = 6.dp).size(22.dp),
-                        )
-                    }
+                    )
                 }
             }
         }
@@ -1971,7 +1953,7 @@ private fun heroCtaLabel(type: ContentType, progressFraction: Float?): String = 
     // A resumable title deserves a different CTA — Netflix-style "Hervatten". Once the
     // fraction crosses the watched threshold we show "Afspelen" so the user can rewatch
     // from the start instead of jumping to credits.
-    type == ContentType.MOVIE &&
+    type != ContentType.TV &&
         progressFraction != null &&
         progressFraction in 0.001f..0.95f ->
         stringResource(R.string.detail_resume)
@@ -1980,48 +1962,18 @@ private fun heroCtaLabel(type: ContentType, progressFraction: Float?): String = 
 }
 
 @Composable
-private fun NowOnPill(title: String) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(IptvPalette.SurfaceElevated.copy(alpha = 0.85f))
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(IptvPalette.Accent),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = stringResource(R.string.hero_now_on_prefix, title),
-            style = MaterialTheme.typography.labelSmall.copy(
-                color = IptvPalette.TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.sp,
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
 private fun AccentPill(text: String) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(IptvPalette.Accent)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .background(Color.White.copy(alpha = 0.16f))
+            .padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
         Text(
-            text = text.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(
                 color = Color.White,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp,
+                fontWeight = FontWeight.SemiBold,
             ),
         )
     }
@@ -2036,7 +1988,7 @@ private fun RailRow(
     onContextMenu: (Channel) -> Unit = {},
     contentType: ContentType,
     progressById: Map<String, Float>,
-    nowPlayingByEpgId: Map<String, String> = emptyMap(),
+    nowPlayingByEpgId: Map<String, NowPlaying> = emptyMap(),
     onPlay: (Channel) -> Unit,
     onHover: ((Channel?) -> Unit)? = null,
 ) {
@@ -2046,8 +1998,14 @@ private fun RailRow(
     val isTopTen = (rail.title == ChannelsUiState.POPULAR_NOW) &&
         contentType != ContentType.TV &&
         rail.channels.size >= 3
-    val railTitle = if (isTopTen) stringResource(R.string.rail_top_ten) else DisplayNames.clean(rail.title)
+    val cleanTitle = remember(rail.title) { DisplayNames.category(rail.title) }
+    val railTitle = if (isTopTen) stringResource(R.string.rail_top_ten) else cleanTitle
     val restoreId = focusController?.restoreIdFor(rail.title)
+    val open: (Channel) -> Unit = { channel ->
+        // Only when leaving this screen; live TV and "Verder kijken" open the player on top.
+        if (!rail.isDirectPlay && channel.type != ContentType.TV) focusController?.freeze()
+        onPlay(channel)
+    }
     val rowState = remember(rail.title) {
         androidx.tv.foundation.lazy.list.TvLazyListState(focusController?.restoreIndexFor(rail.title) ?: 0, 0)
     }
@@ -2056,18 +2014,9 @@ private fun RailRow(
             modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Thin accent tick — gives the rail-title row a bit of hierarchy without
-            // committing to full left-bar treatment per rail.
-            Box(
-                modifier = Modifier
-                    .size(width = 4.dp, height = 18.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(IptvPalette.Accent),
-            )
-            Spacer(Modifier.width(10.dp))
             Text(
                 text = railTitle,
-                style = MaterialTheme.typography.titleMedium.copy(
+                style = MaterialTheme.typography.titleLarge.copy(
                     fontWeight = FontWeight.Bold,
                     color = IptvPalette.TextPrimary,
                 ),
@@ -2087,7 +2036,7 @@ private fun RailRow(
                         rank = i + 1,
                         channel = channel,
                         progressFraction = progressById[channel.id],
-                        onClick = { onPlay(channel) },
+                        onClick = { open(channel) },
                         onHover = onHover,
                         focusRequester = cardRequesterFor(channel, restoreId, focusController),
                         onFocused = { focusController?.onCardFocused(rail.title, channel, i) },
@@ -2104,6 +2053,7 @@ private fun RailRow(
             ) {
                 itemsIndexed(rail.channels, key = { _, ch -> ch.id }) { i, channel ->
                     val progress = progressById[channel.id]
+                    val onAir = channel.epgChannelId?.let { nowPlayingByEpgId[it] }
                     val requester = cardRequesterFor(channel, restoreId, focusController)
                     val onFocused: () -> Unit = { focusController?.onCardFocused(rail.title, channel, i) }
                     val onBlurred: () -> Unit = { focusController?.onCardBlurred(channel.id) }
@@ -2111,9 +2061,9 @@ private fun RailRow(
                     when (contentType) {
                         ContentType.TV -> LogoCard(
                             channel = channel,
-                            progressFraction = progress,
-                            nowPlaying = channel.epgChannelId?.let { nowPlayingByEpgId[it] },
-                            onClick = { onPlay(channel) },
+                            progressFraction = onAir?.progress,
+                            nowPlaying = onAir?.title,
+                            onClick = { open(channel) },
                             focusRequester = requester,
                             onFocused = onFocused,
                             onBlurred = onBlurred,
@@ -2123,7 +2073,7 @@ private fun RailRow(
                             PosterCard(
                                 channel = channel,
                                 progressFraction = progress,
-                                onClick = { onPlay(channel) },
+                                onClick = { open(channel) },
                                 onHover = onHover,
                                 focusRequester = requester,
                                 onFocused = onFocused,
@@ -2214,6 +2164,7 @@ private fun TopTenCard(
 @Composable
 internal fun LogoCard(
     channel: Channel,
+    width: Dp = LOGO_CARD_WIDTH,
     progressFraction: Float?,
     nowPlaying: String? = null,
     onClick: () -> Unit,
@@ -2223,8 +2174,8 @@ internal fun LogoCard(
     onLongClick: (() -> Unit)? = null,
 ) {
     FocusableCard(
-        width = 220.dp,
-        height = 124.dp,
+        width = width,
+        height = width * LOGO_CARD_RATIO,
         onClick = onClick,
         onLongClick = onLongClick,
         focusRequester = focusRequester,
@@ -2240,55 +2191,29 @@ internal fun LogoCard(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (channel.logoUrl != null) {
-                AsyncImage(
-                    model = channel.logoUrl,
-                    contentDescription = channel.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .fillMaxSize(),
-                )
-            } else {
-                Text(
-                    text = channel.name.take(2).uppercase(),
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = FontWeight.Black,
-                        color = IptvPalette.TextSecondary,
-                    ),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.55f to Color.Transparent,
-                            1f to IptvPalette.BackgroundDeep.copy(alpha = 0.92f),
-                        )
+            // Logo above, text below: on top of each other they were both hard to read.
+            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    ChannelLogo(
+                        name = channel.name,
+                        url = channel.logoUrl,
+                        textStyle = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 2.dp),
                     )
-            )
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            ) {
+                }
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = channel.name,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (focused) Color.White else IptvPalette.TextPrimary,
-                    ),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = IptvPalette.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (!nowPlaying.isNullOrBlank()) {
                     Text(
                         text = nowPlaying,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = IptvPalette.AccentSoft,
-                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (focused) IptvPalette.TextPrimary else IptvPalette.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -2308,6 +2233,7 @@ internal fun LogoCard(
 @Composable
 internal fun PosterCard(
     channel: Channel,
+    width: Dp = POSTER_CARD_WIDTH,
     progressFraction: Float?,
     onClick: () -> Unit,
     onHover: ((Channel?) -> Unit)? = null,
@@ -2317,8 +2243,8 @@ internal fun PosterCard(
     onLongClick: (() -> Unit)? = null,
 ) {
     FocusableCard(
-        width = 168.dp,
-        height = 252.dp,
+        width = width,
+        height = width * 1.5f,
         onClick = onClick,
         onLongClick = onLongClick,
         focusRequester = focusRequester,
@@ -2328,11 +2254,13 @@ internal fun PosterCard(
         },
     ) { focused ->
         Box(modifier = Modifier.fillMaxSize().background(IptvPalette.SurfaceElevated)) {
-            if (channel.logoUrl != null) {
+            var failed by remember(channel.logoUrl) { mutableStateOf(false) }
+            if (!channel.logoUrl.isNullOrBlank() && !failed) {
                 AsyncImage(
                     model = channel.logoUrl,
                     contentDescription = channel.name,
                     contentScale = ContentScale.Crop,
+                    onError = { failed = true },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -2371,14 +2299,31 @@ internal fun PosterCard(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.SemiBold,
                     color = if (focused) Color.White else IptvPalette.TextPrimary,
                 ),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (progressFraction != null && progressFraction > 0f) {
+            if (channel.id in LocalWatchedIds.current) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(IptvPalette.BackgroundDeep.copy(alpha = 0.85f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = stringResource(R.string.watched),
+                        tint = IptvPalette.Success,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            } else if (progressFraction != null && progressFraction > MIN_VISIBLE_PROGRESS) {
                 CardProgressBar(
                     fraction = progressFraction,
                     modifier = Modifier.align(Alignment.BottomStart),
@@ -2422,15 +2367,6 @@ private fun FocusableCard(
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focused) { onFocusChange?.invoke(focused) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.08f else 1f,
-        animationSpec = spring(
-            stiffness = Spring.StiffnessMediumLow,
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-        ),
-        label = "card-scale",
-    )
     val shape = RoundedCornerShape(14.dp)
     Surface(
         onClick = onClick,
@@ -2445,20 +2381,16 @@ private fun FocusableCard(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier
             .size(width = width, height = height)
-            .scale(scale)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { focused = it.isFocused }
-            .then(
-                if (focused)
-                    Modifier.border(
-                        width = 2.dp,
-                        brush = Brush.linearGradient(
-                            listOf(IptvPalette.Accent, IptvPalette.AccentSoft),
-                        ),
-                        shape = shape,
-                    )
-                else Modifier,
-            ),
+            .onFocusChanged {
+                // Only real changes: every card reports "not focused" when it first appears,
+                // and during a scroll that wiped the hover state of the card that has focus.
+                if (it.isFocused != focused) {
+                    focused = it.isFocused
+                    onFocusChange?.invoke(it.isFocused)
+                }
+            }
+            .tvFocus(focused, shape, FocusStyle.CardScale, FocusStyle.CardBorder, glow = 18.dp),
     ) {
         content(focused)
     }
@@ -2466,12 +2398,7 @@ private fun FocusableCard(
 
 @Composable
 private fun CenterMessage(text: String) {
-    Box(
-        modifier = Modifier.fillMaxSize().background(Color.Transparent),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, style = MaterialTheme.typography.titleMedium, color = IptvPalette.TextSecondary)
-    }
+    StateMessage(icon = Icons.Outlined.Info, art = R.drawable.state_tv, title = text)
 }
 
 /**
@@ -2482,16 +2409,16 @@ private fun CenterMessage(text: String) {
 @Composable
 private fun ChannelsSkeleton(progress: nl.vanvrouwerff.iptv.data.repo.ImportProgress? = null) {
     val infinite = rememberInfiniteTransition(label = "skeleton")
-    val alpha by infinite.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.55f,
+    val pulse = infinite.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.75f,
         animationSpec = infiniteRepeatable(
             animation = tween(900),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "pulse",
     )
-    val block = IptvPalette.SurfaceElevated.copy(alpha = alpha)
+    val block = IptvPalette.SurfaceElevated
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Top-bar placeholder (title + tab pills).
@@ -2499,14 +2426,14 @@ private fun ChannelsSkeleton(progress: nl.vanvrouwerff.iptv.data.repo.ImportProg
             modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SkeletonBlock(width = 120.dp, height = 22.dp, color = block)
+            SkeletonBlock(width = 120.dp, height = 22.dp, color = block, pulse = pulse)
             Spacer(Modifier.width(36.dp))
             repeat(3) {
-                SkeletonBlock(width = 92.dp, height = 34.dp, shape = RoundedCornerShape(999.dp), color = block)
+                SkeletonBlock(width = 92.dp, height = 34.dp, shape = RoundedCornerShape(999.dp), color = block, pulse = pulse)
                 Spacer(Modifier.width(8.dp))
             }
             Spacer(Modifier.weight(1f))
-            SkeletonBlock(width = 140.dp, height = 24.dp, shape = RoundedCornerShape(999.dp), color = block)
+            SkeletonBlock(width = 140.dp, height = 24.dp, shape = RoundedCornerShape(999.dp), color = block, pulse = pulse)
         }
 
         // Hero banner placeholder, carrying the import progress on a first run.
@@ -2517,6 +2444,7 @@ private fun ChannelsSkeleton(progress: nl.vanvrouwerff.iptv.data.repo.ImportProg
                 height = HERO_HEIGHT,
                 shape = RoundedCornerShape(24.dp),
                 color = block,
+                pulse = pulse,
             )
             importProgressLabel(progress)?.let { label ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2547,6 +2475,7 @@ private fun ChannelsSkeleton(progress: nl.vanvrouwerff.iptv.data.repo.ImportProg
                     width = 180.dp,
                     height = 18.dp,
                     color = block,
+                    pulse = pulse,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp),
@@ -2558,6 +2487,7 @@ private fun ChannelsSkeleton(progress: nl.vanvrouwerff.iptv.data.repo.ImportProg
                             height = 252.dp,
                             shape = RoundedCornerShape(14.dp),
                             color = block,
+                            pulse = pulse,
                         )
                     }
                 }
@@ -2572,66 +2502,55 @@ private fun SkeletonBlock(
     width: Dp?,
     height: Dp,
     color: Color,
+    pulse: androidx.compose.runtime.State<Float>,
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(8.dp),
     modifier: Modifier = Modifier,
 ) {
     val baseModifier = if (width != null) modifier.size(width = width, height = height)
     else modifier.height(height)
-    Box(modifier = baseModifier.clip(shape).background(color))
+    Box(modifier = baseModifier.graphicsLayer { alpha = pulse.value }.clip(shape).background(color))
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun EmptyState(onOpenSettings: () -> Unit, onRetry: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            stringResource(R.string.channels_empty),
-            style = MaterialTheme.typography.titleLarge,
-            color = IptvPalette.TextPrimary,
-        )
-        Row(
-            modifier = Modifier.padding(top = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Button(onClick = onRetry) { Text(stringResource(R.string.channels_refresh)) }
-            Button(onClick = onOpenSettings) { Text(stringResource(R.string.channels_open_settings)) }
-        }
-    }
+    StateMessage(
+        icon = Icons.Outlined.LiveTv,
+        art = R.drawable.state_tv,
+        title = stringResource(R.string.channels_empty),
+        body = stringResource(R.string.channels_empty_hint),
+        primary = stringResource(R.string.channels_refresh) to onRetry,
+        secondary = stringResource(R.string.channels_open_settings) to onOpenSettings,
+    )
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ErrorState(message: String, onRetry: () -> Unit, onOpenSettings: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            stringResource(R.string.error_generic),
-            style = MaterialTheme.typography.titleLarge,
-            color = IptvPalette.TextPrimary,
-        )
-        Text(
-            message,
-            modifier = Modifier.padding(top = 12.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = IptvPalette.TextSecondary,
-        )
-        Row(
-            modifier = Modifier.padding(top = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Button(onClick = onRetry) { Text(stringResource(R.string.error_retry)) }
-            Button(onClick = onOpenSettings) { Text(stringResource(R.string.channels_open_settings)) }
-        }
-    }
+    StateMessage(
+        icon = Icons.Outlined.CloudOff,
+        art = R.drawable.state_offline,
+        title = stringResource(R.string.channels_load_failed),
+        body = message,
+        primary = stringResource(R.string.error_retry) to onRetry,
+        secondary = stringResource(R.string.channels_open_settings) to onOpenSettings,
+    )
 }
 
+private val POSTER_CARD_WIDTH = 160.dp
+private val LOGO_CARD_WIDTH = 204.dp
+private const val LOGO_CARD_RATIO = 0.62f
+/** Five posters / four logos fit exactly between the 48dp margins of a 960dp screen. */
+private val SEARCH_POSTER_WIDTH = 160.dp
+private val SEARCH_LOGO_WIDTH = 204.dp
+/** Where a focused card comes to rest: high enough to show the whole card plus the next title. */
+private const val RAIL_PIVOT = 0.115f
+private const val MIN_VISIBLE_PROGRESS = 0.001f
+private const val PROGRAMME_COLUMNS = 3
+private val PROGRAMME_CARD_WIDTH = 277.dp
+private const val REMOVED_CARD_MS = 500L
+private const val SEARCH_RETURN_FRAMES = 20
+private const val KEY_HINT_MS = 9_000L
+private var hintsShown = false
+private const val EXIT_WINDOW_MS = 2_500L
 private const val RESTORE_FALLBACK_MS: Long = 800L
 
 /**
@@ -2661,7 +2580,18 @@ class RailFocusController(
     fun unregister(itemId: String, requester: FocusRequester) {
         if (requesters[itemId] === requester) requesters.remove(itemId)
     }
-    fun refocus(itemId: String) { runCatching { requesters[itemId]?.requestFocus() } }
+    fun refocus(itemId: String): Boolean =
+        requesters[itemId]?.let { runCatching { it.requestFocus() }.isSuccess } ?: false
+
+    /** Set once the viewer opens something: focus shuffling during teardown must not erase the spot. */
+    private var frozen = false
+
+    fun freeze() { frozen = true }
+
+    private var initialFocusClaimed = false
+
+    /** True once: the first caller may place the initial focus. */
+    fun claimInitialFocus(): Boolean = !initialFocusClaimed.also { initialFocusClaimed = true }
 
     fun onCardBlurred(itemId: String) {
         if (focusedCard?.id == itemId) focusedCard = null
@@ -2669,6 +2599,7 @@ class RailFocusController(
 
     fun onCardFocused(railKey: String, channel: Channel, itemIndex: Int) {
         focusedCard = channel
+        if (frozen) return
         onRemember(
             type,
             RailFocusMemory(
@@ -2683,7 +2614,7 @@ class RailFocusController(
 
     fun onHeroFocused() {
         focusedCard = null
-        if (pending == null) onRemember(type, null)
+        if (pending == null && !frozen) onRemember(type, null)
     }
 }
 
@@ -2726,10 +2657,18 @@ private fun CardContextMenu(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(IptvPalette.BackgroundDeep.copy(alpha = 0.6f)),
+            // Reaches up over the top bar as well, which sits outside this box.
+            .drawBehind {
+                val above = 160.dp.toPx()
+                drawRect(
+                    IptvPalette.BackgroundDeep.copy(alpha = 0.72f),
+                    topLeft = androidx.compose.ui.geometry.Offset(0f, -above),
+                    size = androidx.compose.ui.geometry.Size(size.width, size.height + above),
+                )
+            },
     )
-    Column(
-        modifier = modifier
+    EnterTransition(modifier = modifier, offsetY = 24.dp) { Column(
+        modifier = Modifier
             .focusProperties { exit = { FocusRequester.Cancel } }
             .focusGroup()
             .width(420.dp)
@@ -2749,33 +2688,43 @@ private fun CardContextMenu(
         )
         Spacer(Modifier.height(4.dp))
         val isTv = channel.type == ContentType.TV
-        val favLabel = when {
-            isTv && isFavorite -> R.string.context_favorite_remove
-            isTv -> R.string.context_favorite_add
-            isFavorite -> R.string.detail_remove_from_list
-            else -> R.string.detail_add_to_list
-        }
+        val watched = channel.id in LocalWatchedIds.current
         ContextMenuItem(
-            label = stringResource(favLabel),
+            label = stringResource(
+                when {
+                    isTv && isFavorite -> R.string.context_favorite_remove
+                    isTv -> R.string.context_favorite_add
+                    isFavorite -> R.string.detail_remove_from_list
+                    else -> R.string.detail_add_to_list
+                },
+            ),
+            icon = when {
+                isTv -> if (isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder
+                else -> if (isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder
+            },
             onClick = onToggleFavorite,
             modifier = Modifier.focusRequester(firstFocus),
         )
-        if (!isTv && hasProgress) {
-            ContextMenuItem(stringResource(R.string.context_remove_continue), onRemoveFromContinue)
-        }
-        if (!isTv) {
-            ContextMenuItem(stringResource(R.string.context_mark_watched), onMarkWatched)
-        }
         if (isTv) {
-            ContextMenuItem(stringResource(R.string.favorites_manage), onManageChannels)
+            ContextMenuItem(stringResource(R.string.favorites_manage), Icons.AutoMirrored.Filled.List, onManageChannels)
+        } else {
+            if (hasProgress && !watched) {
+                ContextMenuItem(stringResource(R.string.context_remove_continue), Icons.Filled.RemoveCircleOutline, onRemoveFromContinue)
+            }
+            if (watched) {
+                // Forgetting the position is what makes a title unseen again.
+                ContextMenuItem(stringResource(R.string.context_mark_unwatched), Icons.Filled.VisibilityOff, onRemoveFromContinue)
+            } else {
+                ContextMenuItem(stringResource(R.string.context_mark_watched), Icons.Filled.Check, onMarkWatched)
+            }
         }
-        ContextMenuItem(stringResource(R.string.context_close), onDismiss)
-    }
+        ContextMenuItem(stringResource(R.string.context_close), Icons.Filled.Close, onDismiss)
+    } }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun ContextMenuItem(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ContextMenuItem(label: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     Surface(
@@ -2793,11 +2742,14 @@ private fun ContextMenuItem(label: String, onClick: () -> Unit, modifier: Modifi
             .onFocusChanged { focused = it.isFocused }
             .tvFocus(focused, shape),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
+        Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(14.dp))
+            Text(text = label, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
@@ -2805,8 +2757,8 @@ private fun ContextMenuItem(label: String, onClick: () -> Unit, modifier: Modifi
 @Composable
 private fun SeeAllCard(isPoster: Boolean, onClick: () -> Unit) {
     FocusableCard(
-        width = if (isPoster) 168.dp else 220.dp,
-        height = if (isPoster) 252.dp else 124.dp,
+        width = if (isPoster) POSTER_CARD_WIDTH else LOGO_CARD_WIDTH,
+        height = if (isPoster) POSTER_CARD_WIDTH * 1.5f else LOGO_CARD_WIDTH * LOGO_CARD_RATIO,
         onClick = onClick,
     ) { focused ->
         Box(
@@ -2845,7 +2797,7 @@ private suspend fun lookupHeroBundle(channel: Channel) = runCatching {
  * Live-TV hero: a compact "last watched" card with Now/Next, so the favourites rail sits
  * directly underneath in view instead of below a 340dp banner of a channel logo.
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 private fun CompactTvHero(
     channel: Channel,
@@ -2855,7 +2807,7 @@ private fun CompactTvHero(
     onPlay: () -> Unit,
 ) {
     var nextTitle by remember(channel.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(channel.epgChannelId) {
+    LaunchedEffect(channel.epgChannelId, nowPlaying) {
         val key = channel.epgChannelId ?: return@LaunchedEffect
         nextTitle = runCatching {
             IptvApp.get().database.channelDao()
@@ -2870,7 +2822,7 @@ private fun CompactTvHero(
             .clip(RoundedCornerShape(20.dp))
             .background(
                 Brush.horizontalGradient(
-                    listOf(IptvPalette.AccentDeep.copy(alpha = 0.55f), IptvPalette.SurfaceLift),
+                    listOf(IptvPalette.SurfaceElevated, IptvPalette.SurfaceLift),
                 ),
             )
             .padding(horizontal = 24.dp, vertical = 16.dp),
@@ -2883,20 +2835,12 @@ private fun CompactTvHero(
                 .background(IptvPalette.SurfaceElevated),
             contentAlignment = Alignment.Center,
         ) {
-            if (channel.logoUrl != null) {
-                AsyncImage(
-                    model = channel.logoUrl,
-                    contentDescription = channel.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().padding(12.dp),
-                )
-            } else {
-                Text(
-                    text = channel.name.take(2).uppercase(),
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
-                    color = IptvPalette.TextSecondary,
-                )
-            }
+            ChannelLogo(
+                name = channel.name,
+                url = channel.logoUrl,
+                textStyle = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.fillMaxSize().padding(12.dp),
+            )
         }
         Spacer(Modifier.width(24.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -2917,7 +2861,7 @@ private fun CompactTvHero(
                 Text(
                     text = stringResource(R.string.epg_now_prefix, nowPlaying),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = IptvPalette.AccentSoft,
+                    color = IptvPalette.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -2933,39 +2877,20 @@ private fun CompactTvHero(
             }
         }
         Spacer(Modifier.width(16.dp))
-        var playFocused by remember { mutableStateOf(false) }
-        Button(
+        AppButton(
+            text = stringResource(R.string.channels_watch),
+            icon = Icons.Filled.PlayArrow,
+            tone = ButtonTone.Primary,
+            large = true,
             onClick = onPlay,
             modifier = Modifier
-                .focusRequester(focusRequester)
-                .onFocusChanged { playFocused = it.isFocused }
-                .tvFocus(playFocused, RoundedCornerShape(999.dp), FocusStyle.ChipScale),
-            colors = heroButtonColors(),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.PlayArrow,
-                contentDescription = null,
-                modifier = Modifier.padding(start = 10.dp).size(22.dp),
-            )
-            Text(
-                text = stringResource(R.string.channels_play),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                modifier = Modifier.padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-            )
-        }
+                .focusProperties { right = FocusRequester.Cancel }
+                .focusRequester(focusRequester),
+        )
     }
 }
 
 private val COMPACT_TV_HERO_HEIGHT = 140.dp
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun heroButtonColors() = androidx.tv.material3.ButtonDefaults.colors(
-    containerColor = IptvPalette.SurfaceElevated.copy(alpha = 0.85f),
-    contentColor = IptvPalette.TextPrimary,
-    focusedContainerColor = Color.White,
-    focusedContentColor = IptvPalette.BackgroundDeep,
-)
 
 @Composable
 private fun importProgressLabel(progress: nl.vanvrouwerff.iptv.data.repo.ImportProgress?): String? {

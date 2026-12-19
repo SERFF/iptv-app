@@ -1,5 +1,7 @@
 package nl.vanvrouwerff.iptv.ui.channels
 
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.onStart
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -31,8 +33,10 @@ import nl.vanvrouwerff.iptv.data.AdultContent
 import nl.vanvrouwerff.iptv.data.repo.PlaylistRefreshUseCase
 import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.ContentType
+import nl.vanvrouwerff.iptv.data.DisplayNames
 import nl.vanvrouwerff.iptv.data.db.WatchedEpisodeEntity
 import nl.vanvrouwerff.iptv.data.db.toDomain
+import nl.vanvrouwerff.iptv.data.search.SearchRanking
 import nl.vanvrouwerff.iptv.data.tmdb.MovieMatcher
 import nl.vanvrouwerff.iptv.data.tmdb.SeriesMatcher
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbPopularRepository
@@ -47,6 +51,15 @@ data class Rail(
     val isDirectPlay: Boolean = false,
 )
 
+/** What is on now, and how far along it is (0..1). */
+data class NowPlaying(val title: String, val progress: Float)
+
+/** A programme on TV now or later today that matches the search text. */
+data class ProgrammeHit(val channel: Channel, val title: String, val startMs: Long, val stopMs: Long) {
+    val key: String get() = "${channel.id}:$startMs"
+    fun isLive(now: Long): Boolean = startMs <= now
+}
+
 data class ChannelsUiState(
     val loading: Boolean = true,
     val refreshing: Boolean = false,
@@ -55,10 +68,19 @@ data class ChannelsUiState(
     val selectedType: ContentType = ContentType.TV,
     /** Channels for the currently selected tab only. Keeps peak memory bounded. */
     val channels: List<Channel> = emptyList(),
+    /** Tab that [channels] belongs to; trails [selectedType] for a moment after a switch. */
+    val channelsType: ContentType = ContentType.TV,
+    /** Tab that [rails] and [heroes] were built for. Null until the first build. */
+    val railsType: ContentType? = null,
     /** Categories for the currently selected tab only. */
     val categories: List<String> = emptyList(),
     val searchQuery: String = "",
     val searchResults: List<Channel> = emptyList(),
+    val programmeResults: List<ProgrammeHit> = emptyList(),
+    /** "channelId:startMs" of every programme with a reminder. */
+    val reminderKeys: Set<String> = emptySet(),
+    /** Live channels watched lately, latest first. */
+    val recentChannelIds: List<String> = emptyList(),
     val hasAnyChannels: Boolean = false,
     /**
      * Total channels in the Room cache (all tabs combined). Used by the screen to keep
@@ -70,8 +92,8 @@ data class ChannelsUiState(
     val lastRefreshAtMs: Long = 0L,
     val lastWatchedId: String? = null,
     val favoriteIds: Set<String> = emptySet(),
-    /** Map of EPG channel key (tvg-id) → currently-airing programme title. */
-    val nowPlayingByEpgId: Map<String, String> = emptyMap(),
+    /** EPG channel key (tvg-id) → programme on air. */
+    val nowPlayingByEpgId: Map<String, NowPlaying> = emptyMap(),
     /**
      * Movies AND series episodes the user has started but not finished, sorted by most
      * recently updated. Episodes are represented as Channel objects with id prefixed
@@ -131,6 +153,7 @@ data class ChannelsUiState(
         const val UNCATEGORIZED = "Overig"
         const val MY_LIST = "Mijn lijst"
         const val FAVORITES = "Favorieten"
+        const val RECENT_CHANNELS = "Recent gekeken"
         const val CONTINUE_WATCHING = "Verder kijken"
         const val POPULAR_NOW = "Populair nu"
         const val MAX_PER_RAIL = 200
@@ -233,6 +256,7 @@ private object ChannelsDerivations {
         continueWatching: List<Channel>,
         popularSeries: List<Channel>,
         popularMovies: List<Channel>,
+        recentChannelIds: List<String>,
     ): List<Rail> {
         if (channels.isEmpty()) return emptyList()
         return buildList {
@@ -260,6 +284,10 @@ private object ChannelsDerivations {
                     val title = if (selectedType == ContentType.TV) ChannelsUiState.FAVORITES else ChannelsUiState.MY_LIST
                     add(Rail(title, favs.take(ChannelsUiState.MAX_PER_RAIL)))
                 }
+            }
+            if (selectedType == ContentType.TV && recentChannelIds.size > 1) {
+                val recent = inFavoriteOrder(channels, LinkedHashSet(recentChannelIds))
+                if (recent.size > 1) add(Rail(ChannelsUiState.RECENT_CHANNELS, recent))
             }
             val grouped = channels.groupBy { it.groupTitle ?: ChannelsUiState.UNCATEGORIZED }
             val categoryRails = buildList {
@@ -327,7 +355,7 @@ class ChannelsViewModel : ViewModel() {
             val rows = dao.searchIndexRows()
             SearchIndex(
                 ids = Array(rows.size) { i -> rows[i].id },
-                names = Array(rows.size) { i -> normalizeForSearch(rows[i].name) },
+                names = Array(rows.size) { i -> SearchRanking.normalize(DisplayNames.clean(rows[i].name)) },
                 types = Array(rows.size) { i -> rows[i].type },
             )
         }
@@ -335,22 +363,44 @@ class ChannelsViewModel : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     private suspend fun runSearch(index: SearchIndex, query: String): List<Channel> {
-        val needle = normalizeForSearch(query)
-        if (needle.isEmpty()) return emptyList()
-        val perType = HashMap<String, Int>()
-        val hits = ArrayList<String>()
-        for (i in index.ids.indices) {
-            if (!index.names[i].contains(needle)) continue
-            val count = perType[index.types[i]] ?: 0
-            if (count >= SEARCH_LIMIT_PER_TYPE) continue
-            perType[index.types[i]] = count + 1
-            hits += index.ids[i]
-        }
+        val parsed = SearchRanking.Query(query)
+        if (parsed.isEmpty) return emptyList()
+        val hits = index.ids.indices
+            .mapNotNull { i -> SearchRanking.score(index.names[i], parsed)?.let { score -> i to score } }
+            .groupBy { (i, _) -> index.types[i] }
+            .values
+            .flatMap { group -> group.sortedBy { it.second }.take(SEARCH_LIMIT_PER_TYPE) }
+            .map { (i, _) -> index.ids[i] }
         if (hits.isEmpty()) return emptyList()
         val byId = hits.chunked(500)
             .flatMap { dao.getChannelsByIds(it) }
             .associateBy { it.id }
         return AdultContent.filterChannels(hits.mapNotNull { byId[it]?.toDomain() }, app.kidsMode.value) { it.groupTitle }
+    }
+
+    private suspend fun searchProgrammes(query: String): List<ProgrammeHit> {
+        val text = query.trim()
+        if (text.length < MIN_PROGRAMME_QUERY) return emptyList()
+        val byKey = channelsByType.getValue(ContentType.TV).value
+            .filter { !it.epgChannelId.isNullOrBlank() && it.streamUrl != null }
+            .groupBy { it.epgChannelId }
+        val favorites = _state.value.favoriteIds
+        val now = System.currentTimeMillis()
+        return dao.searchProgrammes(text, now, now + PROGRAMME_SEARCH_WINDOW_MS, PROGRAMME_QUERY_LIMIT)
+            .mapNotNull { p ->
+                val channels = byKey[p.channelKey] ?: return@mapNotNull null
+                // Providers list the same station in several qualities; one card is enough.
+                val channel = channels.firstOrNull { it.id in favorites } ?: channels.first()
+                ProgrammeHit(channel, p.title, p.startMs, p.stopMs)
+            }
+            .distinctBy { it.key }
+            .take(PROGRAMME_RESULTS)
+    }
+
+    /** OK on a programme that hasn't started yet. */
+    fun toggleReminder(hit: ProgrammeHit) {
+        val existing = hit.key in _state.value.reminderKeys
+        viewModelScope.launch { app.reminders.toggle(hit.channel, hit.title, hit.startMs, hit.stopMs, existing) }
     }
 
     fun rememberFocus(type: ContentType, memory: RailFocusMemory?) {
@@ -370,11 +420,20 @@ class ChannelsViewModel : ViewModel() {
     // load. `flatMapLatest` on selectedType would otherwise cancel the previous query and
     // force Room to re-read 20–40k rows each time the user flips tabs. Eager `stateIn` keeps
     // all three warm; memory cost is bounded by `limitFor` plus the country filter.
+    //
+    // They load one after the other, television first: all at once they compete for the same
+    // disk and triple the memory needed in the first second.
+    private val typesLoaded = MutableStateFlow(0)
+
     private val channelsByType: Map<ContentType, StateFlow<List<Channel>>> =
         ContentType.values().associateWith { type ->
             combine(dao.observeChannelsByType(type.name, limitFor(type)), app.kidsMode) { rows, kids ->
                 AdultContent.filterChannels(rows.map { it.toDomain() }.distinctBy { it.id }, kids) { it.groupTitle }
             }
+                .onStart {
+                    withTimeoutOrNull(LOAD_TURN_TIMEOUT_MS) { typesLoaded.first { it >= LOAD_ORDER.indexOf(type) } }
+                }
+                .onEach { typesLoaded.update { turn -> maxOf(turn, LOAD_ORDER.indexOf(type) + 1) } }
                 .flowOn(Dispatchers.Default)
                 .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
         }
@@ -397,9 +456,9 @@ class ChannelsViewModel : ViewModel() {
         // a warm StateFlow, switching tabs re-emits the already-computed list synchronously —
         // the expensive Room query + entity mapping only runs once per type, in the background.
         selectedTypeFlow
-            .flatMapLatest { type -> channelsByType.getValue(type) }
-            .onEach { channels ->
-                _state.update { it.copy(loading = false, channels = channels) }
+            .flatMapLatest { type -> channelsByType.getValue(type).map { type to it } }
+            .onEach { (type, channels) ->
+                _state.update { it.copy(loading = false, channels = channels, channelsType = type) }
             }
             .launchIn(viewModelScope)
 
@@ -412,8 +471,12 @@ class ChannelsViewModel : ViewModel() {
         // computed once at subscription — fine since the rail is informative, not strict.
         val cutoff = System.currentTimeMillis() - RECENTLY_ADDED_WINDOW_MS
         selectedTypeFlow
-            .flatMapLatest { type -> dao.observeRecentlyAdded(type = type.name, cutoff = cutoff, limit = 30) }
-            .map { rows -> AdultContent.filterChannels(rows.map { it.toDomain() }, app.kidsMode.value) { it.groupTitle } }
+            .flatMapLatest { type ->
+                combine(
+                    dao.observeRecentlyAdded(type = type.name, cutoff = cutoff, limit = RECENTLY_ADDED_LIMIT),
+                    app.kidsMode,
+                ) { rows, kids -> AdultContent.filterChannels(rows.map { it.toDomain() }, kids) { it.groupTitle } }
+            }
             .flowOn(Dispatchers.Default)
             .onEach { items -> _state.update { it.copy(recentlyAdded = items) } }
             .launchIn(viewModelScope)
@@ -424,12 +487,24 @@ class ChannelsViewModel : ViewModel() {
             .map { it.trim() }
             .distinctUntilChanged()
             .flatMapLatest { q ->
-                if (q.isBlank()) flowOf(emptyList())
-                else searchIndexFlow.filterNotNull().map { index -> runSearch(index, q) }
+                if (q.isBlank()) flowOf(emptyList<Channel>() to emptyList())
+                else searchIndexFlow.filterNotNull().map { index -> runSearch(index, q) to searchProgrammes(q) }
             }
             .flowOn(Dispatchers.Default)
-            .onEach { results -> _state.update { it.copy(searchResults = results) } }
+            .onEach { (results, programmes) ->
+                _state.update { it.copy(searchResults = results, programmeResults = programmes) }
+            }
             .launchIn(viewModelScope)
+
+        app.reminders.all
+            .onEach { list -> _state.update { s -> s.copy(reminderKeys = list.mapTo(HashSet()) { "${it.channelId}:${it.startMs}" }) } }
+            .launchIn(viewModelScope)
+
+        activeProfileIdFlow
+            .flatMapLatest { app.settings.recentChannelIds(it) }
+            .onEach { ids -> _state.update { it.copy(recentChannelIds = ids) } }
+            .launchIn(viewModelScope)
+
 
         // Favourites / last-watched / recent searches are per-profile: re-subscribe whenever
         // the active profile id changes so switching profiles swaps these lists atomically.
@@ -492,8 +567,10 @@ class ChannelsViewModel : ViewModel() {
             }
         }
         nowTicker
-            .flatMapLatest { now -> dao.observeNowPlaying(now) }
-            .map { list -> list.associate { it.channelKey to it.title } }
+            .flatMapLatest { now -> dao.observeNowPlaying(now).map { list -> now to list } }
+            .map { (now, list) ->
+                list.associate { it.channelKey to NowPlaying(it.title, fraction(now - it.startMs, it.stopMs - it.startMs)) }
+            }
             .flowOn(Dispatchers.Default)
             .onEach { map -> _state.update { it.copy(nowPlayingByEpgId = map) } }
             .launchIn(viewModelScope)
@@ -575,7 +652,7 @@ class ChannelsViewModel : ViewModel() {
         _state
             .map { s ->
                 DerivationInputs(
-                    selectedType = s.selectedType,
+                    selectedType = s.channelsType,
                     channels = s.channels,
                     categories = s.categories,
                     favoriteIds = s.favoriteIds,
@@ -583,11 +660,13 @@ class ChannelsViewModel : ViewModel() {
                     popularSeries = s.popularSeries,
                     popularMovies = s.popularMovies,
                     lastWatchedId = s.lastWatchedId,
+                    recentChannelIds = s.recentChannelIds,
                 )
             }
             .distinctUntilChanged()
             .map { inputs ->
                 DerivedFields(
+                    type = inputs.selectedType,
                     playable = ChannelsDerivations.playable(inputs.channels),
                     favorites = ChannelsDerivations.favorites(
                         inputs.selectedType, inputs.channels, inputs.favoriteIds,
@@ -611,6 +690,7 @@ class ChannelsViewModel : ViewModel() {
                         inputs.continueWatching,
                         inputs.popularSeries,
                         inputs.popularMovies,
+                        inputs.recentChannelIds,
                     ),
                 )
             }
@@ -623,6 +703,7 @@ class ChannelsViewModel : ViewModel() {
                         hero = d.hero,
                         heroes = d.heroes,
                         rails = d.rails,
+                        railsType = d.type,
                     )
                 }
                 // Warm TMDB cache for the hero rail so the trailer-key is ready when the
@@ -660,6 +741,7 @@ class ChannelsViewModel : ViewModel() {
                 managingFavorites = if (type == ContentType.TV) it.managingFavorites else false,
                 searchQuery = "",
                 searchResults = emptyList(),
+                programmeResults = emptyList(),
             )
         }
     }
@@ -708,6 +790,9 @@ class ChannelsViewModel : ViewModel() {
                     updatedAt = System.currentTimeMillis(),
                 ),
             )
+            if (channelId.startsWith("xt-episode:")) {
+                app.appScope.launch { runCatching { app.nextUp.offerAfter(profileId, channelId) } }
+            }
         }
     }
 
@@ -790,21 +875,28 @@ class ChannelsViewModel : ViewModel() {
 
     private companion object {
         const val SEARCH_LIMIT_PER_TYPE = 60
+        const val MIN_PROGRAMME_QUERY = 3
+        const val PROGRAMME_QUERY_LIMIT = 200
+        const val PROGRAMME_RESULTS = 6
+        const val PROGRAMME_SEARCH_WINDOW_MS = 24L * 3_600_000L
         const val HOVER_SETTLE_MS = 350L
         const val CONTINUE_LIMIT = 20
         const val CONTINUE_FINISH_THRESHOLD_MS = 30_000L
         // One EPG tick per minute keeps the "Now on" labels live without hammering Room.
         const val EPG_TICK_MS = 60_000L
+        val LOAD_ORDER = listOf(ContentType.TV, ContentType.MOVIE, ContentType.SERIES)
+        const val LOAD_TURN_TIMEOUT_MS = 2_000L
         // Catalogue cache older than this triggers an automatic refresh; newer is reused.
         const val FRESH_THRESHOLD_MS: Long = 6L * 3_600_000L
         // Window for "Nieuw in je catalogus" rail — items added within the last 14 days.
+        const val RECENTLY_ADDED_LIMIT = 60
         const val RECENTLY_ADDED_WINDOW_MS: Long = 14L * 24 * 3_600_000L
     }
 }
 
 private fun WatchedEpisodeEntity.toContinueWatchingChannel(): Channel = Channel(
     id = episodeId,
-    name = "$seriesName \u2014 S${seasonNumber}E${episodeNumber}: $episodeTitle",
+    name = "$seriesName\u00A0\u00B7\u00A0S${seasonNumber}:A${episodeNumber}",
     logoUrl = coverUrl,
     groupTitle = seriesName,
     streamUrl = streamUrl,
@@ -812,7 +904,7 @@ private fun WatchedEpisodeEntity.toContinueWatchingChannel(): Channel = Channel(
     type = ContentType.SERIES,
 )
 
-private fun fraction(position: Long, duration: Long): Float =
+internal fun fraction(position: Long, duration: Long): Float =
     if (duration <= 0L) 0f else (position.toFloat() / duration).coerceIn(0f, 1f)
 
 private data class DerivationInputs(
@@ -824,23 +916,17 @@ private data class DerivationInputs(
     val popularSeries: List<Channel>,
     val popularMovies: List<Channel>,
     val lastWatchedId: String?,
+    val recentChannelIds: List<String>,
 )
 
 private data class DerivedFields(
+    val type: ContentType,
     val playable: List<Channel>,
     val favorites: List<Channel>,
     val hero: Channel?,
     val heroes: List<Channel>,
     val rails: List<Rail>,
 )
-
-internal fun normalizeForSearch(text: String): String =
-    java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
-        .replace(COMBINING_MARKS, "")
-        .lowercase()
-        .trim()
-
-private val COMBINING_MARKS = Regex("\\p{M}+")
 
 /** Channels that are favourites, in the order of [favoriteIds] (the user's own order). */
 internal fun inFavoriteOrder(channels: List<Channel>, favoriteIds: Set<String>): List<Channel> {

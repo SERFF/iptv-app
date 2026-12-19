@@ -80,8 +80,14 @@ object M3uParser {
         return -1
     }
 
-    private fun typeFor(url: String): ContentType =
-        if (url.contains("/movie/")) ContentType.MOVIE else ContentType.TV
+    /** Playlists carry no type: films and loose episodes are recognised by path or file extension. */
+    internal fun typeFor(url: String): ContentType {
+        val path = url.substringBefore('?').substringBefore('|').lowercase()
+        val isFile = VIDEO_FILE_EXTENSIONS.any { path.endsWith(it) }
+        return if ("/movie/" in path || "/series/" in path || isFile) ContentType.MOVIE else ContentType.TV
+    }
+
+    private val VIDEO_FILE_EXTENSIONS = listOf(".mp4", ".mkv", ".avi", ".mov", ".m4v", ".webm")
 
     private data class PendingEntry(
         val name: String,

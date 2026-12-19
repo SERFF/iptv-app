@@ -3,6 +3,8 @@ package nl.vanvrouwerff.iptv.data.epg
 import android.util.Xml
 import nl.vanvrouwerff.iptv.data.db.ProgrammeEntity
 import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserException
+import java.io.IOException
 import java.io.InputStream
 import java.util.TimeZone
 
@@ -17,8 +19,28 @@ import java.util.TimeZone
  */
 object XmltvParser {
 
-    fun parse(input: InputStream, keepChannel: (String) -> Boolean = { true }): List<ProgrammeEntity> {
+    /** [complete] is false when the feed was cut off or malformed; everything before that is kept. */
+    data class Result(val programmes: List<ProgrammeEntity>, val complete: Boolean)
+
+    fun parse(input: InputStream, keepChannel: (String) -> Boolean = { true }): Result {
         val programmes = mutableListOf<ProgrammeEntity>()
+        return try {
+            readAll(input, keepChannel, programmes)
+            Result(programmes, complete = true)
+        } catch (e: XmlPullParserException) {
+            if (programmes.isEmpty()) throw e
+            Result(programmes, complete = false)
+        } catch (e: IOException) {
+            if (programmes.isEmpty()) throw e
+            Result(programmes, complete = false)
+        }
+    }
+
+    private fun readAll(
+        input: InputStream,
+        keepChannel: (String) -> Boolean,
+        programmes: MutableList<ProgrammeEntity>,
+    ) {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(input, null)
@@ -39,7 +61,6 @@ object XmltvParser {
             }
             event = parser.next()
         }
-        return programmes
     }
 
     private fun readProgramme(parser: XmlPullParser): ProgrammeEntity? {
