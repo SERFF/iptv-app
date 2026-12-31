@@ -34,6 +34,8 @@ data class ErrorState(
     /** Technical code for support, shown small. */
     val detail: String?,
     val canSkip: Boolean,
+    /** The same channel in another quality, to try instead. */
+    val alternative: Channel? = null,
 )
 
 data class StatsSnapshot(

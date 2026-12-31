@@ -1,5 +1,7 @@
 package nl.vanvrouwerff.iptv.player
 
+import androidx.compose.material.icons.filled.PlayArrow
+import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.ui.components.rememberClock
 import nl.vanvrouwerff.iptv.data.DisplayNames
 import android.view.ViewGroup
@@ -138,6 +140,7 @@ fun PlayerScreen(
     speed: Float? = null,
     onSelectSpeed: (Float) -> Unit = {},
     onRetryStream: () -> Unit,
+    onAlternative: (Channel) -> Unit,
     onSkipError: () -> Unit,
     onExitOnError: () -> Unit,
     onPlayNextEpisodeNow: () -> Unit,
@@ -370,6 +373,7 @@ fun PlayerScreen(
             shownError?.let {
                 ErrorOverlay(
                     state = it,
+                    onAlternative = onAlternative,
                     onRetry = onRetryStream,
                     onSkip = onSkipError,
                     onExit = onExitOnError,
@@ -1140,12 +1144,13 @@ private fun PanelChip(text: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun ErrorOverlay(
     state: ErrorState,
+    onAlternative: (Channel) -> Unit,
     onRetry: () -> Unit,
     onSkip: () -> Unit,
     onExit: () -> Unit,
 ) {
-    val retryFocus = remember { FocusRequester() }
-    LaunchedEffect(state) { runCatching { retryFocus.requestFocus() } }
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(state) { runCatching { firstFocus.requestFocus() } }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1186,12 +1191,21 @@ private fun ErrorOverlay(
             }
             Spacer(Modifier.height(24.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                state.alternative?.let {
+                    AppButton(
+                        text = stringResource(R.string.player_error_alternative, it.name),
+                        icon = Icons.Filled.PlayArrow,
+                        tone = ButtonTone.Primary,
+                        onClick = { onAlternative(it) },
+                        modifier = Modifier.focusRequester(firstFocus),
+                    )
+                }
                 AppButton(
                     text = stringResource(R.string.player_error_retry),
                     icon = Icons.Filled.Refresh,
-                    tone = ButtonTone.Primary,
+                    tone = if (state.alternative == null) ButtonTone.Primary else ButtonTone.Secondary,
                     onClick = onRetry,
-                    modifier = Modifier.focusRequester(retryFocus),
+                    modifier = if (state.alternative == null) Modifier.focusRequester(firstFocus) else Modifier,
                 )
                 if (state.canSkip) AppButton(text = stringResource(R.string.player_error_next), onClick = onSkip)
                 AppButton(text = stringResource(R.string.player_error_exit), onClick = onExit)

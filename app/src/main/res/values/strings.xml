@@ -92,6 +92,7 @@
 
     <string name="player_error_title">Afspelen lukt niet</string>
     <string name="player_error_retry">Opnieuw proberen</string>
+    <string name="player_error_alternative">Kijk via %1$s</string>
     <string name="player_error_next">Volgende zender</string>
     <string name="player_error_exit">Terug</string>
 

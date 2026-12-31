@@ -45,6 +45,7 @@ import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.db.ChannelDao
 import nl.vanvrouwerff.iptv.data.db.WatchProgressEntity
 import nl.vanvrouwerff.iptv.data.db.WatchedEpisodeEntity
+import nl.vanvrouwerff.iptv.data.live.QualityVariants
 import nl.vanvrouwerff.iptv.data.m3u.StreamHeaders
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
@@ -89,6 +90,8 @@ class PlayerActivity : ComponentActivity() {
     /** OkHttp follows http→https and load-balancer redirects that Media3's own client refuses. */
     private val http = OkHttpDataSource.Factory(HttpClient.streaming)
     private val splitPictures = mutableSetOf<String>()
+    /** Failed since something last played well; not to be offered as the way out again. */
+    private val brokenChannels = mutableSetOf<String>()
     private var pictureJob: Job? = null
     private var stableJob: Job? = null
     private var bannerChannelNumber by mutableStateOf<Int?>(null)
@@ -270,6 +273,10 @@ class PlayerActivity : ComponentActivity() {
                         onRetryStream = {
                             autoRetryCount = 0
                             retryCurrent()
+                        },
+                        onAlternative = {
+                            errorOverlay = null
+                            zapToChannelId(it.id)
                         },
                         onSkipError = {
                             errorOverlay = null
@@ -454,6 +461,7 @@ class PlayerActivity : ComponentActivity() {
                         stableJob = lifecycleScope.launch {
                             delay(STABLE_PLAYBACK_MS)
                             autoRetryCount = 0
+                            brokenChannels.clear()
                         }
                     }
                     Player.STATE_ENDED -> {
@@ -769,6 +777,10 @@ class PlayerActivity : ComponentActivity() {
             message = message,
             detail = detail,
             canSkip = channels.size > 1,
+            alternative = channel?.takeIf { it.type == ContentType.TV }?.let {
+                brokenChannels += it.id
+                QualityVariants.of(it, lineup.numbered).firstOrNull { other -> other.id !in brokenChannels }
+            },
         )
     }
 
