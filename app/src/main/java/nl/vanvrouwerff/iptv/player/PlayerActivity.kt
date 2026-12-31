@@ -3,45 +3,29 @@ package nl.vanvrouwerff.iptv.player
 import nl.vanvrouwerff.iptv.data.DisplayNames
 import nl.vanvrouwerff.iptv.data.catchup.Catchup
 import android.content.Intent
-import android.media.AudioFormat
-import android.media.MediaCodecList
 import android.os.Bundle
-import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
-import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
+import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.exoplayer.audio.AudioCapabilities
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.PlayerView
@@ -60,8 +44,6 @@ import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.db.ChannelDao
 import nl.vanvrouwerff.iptv.data.db.WatchProgressEntity
 import nl.vanvrouwerff.iptv.data.db.WatchedEpisodeEntity
-import nl.vanvrouwerff.iptv.data.remote.HttpClient
-import nl.vanvrouwerff.iptv.data.remote.NetErrors
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
 import nl.vanvrouwerff.iptv.data.settings.StreamAddress
 import nl.vanvrouwerff.iptv.goImmersive
@@ -82,10 +64,7 @@ class PlayerActivity : ComponentActivity() {
     private var channels: List<Channel> = emptyList()
     private var currentIndex: Int = 0
     private var previousChannel: Channel? = null
-    private var frameRateMatching = true
     private var liveReturn: Pair<List<Channel>, Int>? = null
-    private val frameRateProbe = FrameRateProbe()
-    private var frameRateJob: kotlinx.coroutines.Job? = null
     private var liveProgramme by mutableStateOf<nl.vanvrouwerff.iptv.data.db.ProgrammeEntity?>(null)
     private var liveNext by mutableStateOf<nl.vanvrouwerff.iptv.data.db.ProgrammeEntity?>(null)
     private var liveProgrammeJob: kotlinx.coroutines.Job? = null
@@ -93,13 +72,6 @@ class PlayerActivity : ComponentActivity() {
     private var playingChannel: Channel? = null
     private var progressJob: Job? = null
     private var statsJob: Job? = null
-    private var cueJob: Job? = null
-
-    // Buffered subtitle cues so we can render them with a user-controlled delay. Each entry
-    // remembers WHEN the cue was received so changing the delay slider takes effect without
-    // flushing the queue — the release check is `receivedAtMs + delay <= currentPos`.
-    private data class DelayedCue(val receivedAtMs: Long, val cues: List<Cue>)
-    private val cueQueue = ArrayDeque<DelayedCue>()
 
     // Overlay state wired into the Compose layer. Mutated from onKeyDown / Player.Listener
     // so the UI updates without us having to push through a StateFlow for every tick.
@@ -123,10 +95,6 @@ class PlayerActivity : ComponentActivity() {
     private var pendingZap: Int? = null
     private var zapJob: Job? = null
     private val seek = SeekGesture()
-    /** General player settings, and what was set for single channels, films and series. */
-    private var preferences: PlayerPreferences? = null
-    private val choices = mutableMapOf<String, PlaybackChoice>()
-
     /** Whose login goes into the stream addresses. */
     private var source: SourceConfig? = null
     private var seekJob: Job? = null
@@ -138,17 +106,7 @@ class PlayerActivity : ComponentActivity() {
     private var controlsHideJob: Job? = null
     private var statsOverlayVisible by mutableStateOf(false)
     private var statsSnapshot by mutableStateOf<StatsSnapshot?>(null)
-    private var aspectMode by mutableStateOf(AspectMode.FIT)
-    private var tracksSnapshot by mutableStateOf(TracksSnapshot())
-    private var subtitleDelayMs by mutableStateOf(0L)
-    private var displayedCues by mutableStateOf<List<Cue>>(emptyList())
 
-    private var sleepEndsAt = 0L
-    private var sleepRemainingMs by mutableStateOf(0L)
-    private var sleepChoice by mutableStateOf(0)
-    private var sleepJob: Job? = null
-    private var speed by mutableStateOf(1f)
-    private var tunneling = false
     private var recentJob: Job? = null
     private var nextUpFor: String? = null
 
@@ -184,17 +142,25 @@ class PlayerActivity : ComponentActivity() {
     /** Compose-observable id of the playing item; keys per-item overlay state (Skip Intro). */
     private var currentItemId by mutableStateOf<String?>(null)
 
-    // Live TV: fixed channel numbering (favourites first, then the catalogue order) and the
-    // in-player channel list. Both are only loaded when a live channel plays.
-    private var numberedChannels: List<Channel> = emptyList()
-    private var numberById: Map<String, Int> = emptyMap()
-    private var channelGroups by mutableStateOf<List<ChannelGroup>>(emptyList())
     private var channelListVisible by mutableStateOf(false)
-    private var channelGroupIndex by mutableStateOf(0)
-    private var channelListNow by mutableStateOf<Map<String, NowInfo>>(emptyMap())
-    private var liveIndexJob: Job? = null
-    private var channelListNowJob: Job? = null
     private var openListWhenReady = false
+
+    private val lineup = LiveLineup(this, lifecycleScope) { dao }
+    private val settings = TrackSettings({ player }, { playingChannel }, { seriesMeta?.seriesChannelId })
+    private val frameRate = DisplayFrameRate(this, lifecycleScope) { player }
+    private val subtitles = SubtitleDelay(
+        scope = lifecycleScope,
+        positionMs = { player?.currentPosition },
+        currentCues = { player?.currentCues?.cues.orEmpty() },
+    )
+    private val sleep = SleepControl(
+        scope = lifecycleScope,
+        setVolume = { player?.volume = it },
+        onDone = {
+            player?.pause()
+            finish()
+        },
+    )
 
     /** Series context for ad-hoc episode queues, so auto-advanced episodes land in "Verder kijken". */
     private class SeriesMeta(
@@ -222,7 +188,7 @@ class PlayerActivity : ComponentActivity() {
                 androidx.compose.foundation.layout.Box(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
                     PlayerScreen(
                         playerProvider = { player },
-                        aspectMode = aspectMode,
+                        aspectMode = settings.aspect,
                         banner = bannerChannel?.let {
                             BannerInfo(
                                 channel = it,
@@ -237,7 +203,7 @@ class PlayerActivity : ComponentActivity() {
                         reconnecting = reconnecting,
                         errorState = errorOverlay,
                         tracksOverlayVisible = tracksOverlayVisible,
-                        tracksSnapshot = tracksSnapshot,
+                        tracksSnapshot = settings.tracks,
                         controllerVisible = controlsVisible,
                         controls = controlsUi(),
                         onPlayPause = ::togglePlayPause,
@@ -268,34 +234,34 @@ class PlayerActivity : ComponentActivity() {
                         },
                         onToggleFavorite = ::toggleFavorite,
                         onControlsInteraction = ::bumpControlsTimer,
-                        subtitleDelayMs = subtitleDelayMs,
-                        displayedCues = displayedCues,
+                        subtitleDelayMs = subtitles.delayMs,
+                        displayedCues = subtitles.displayed,
                         statsOverlayVisible = statsOverlayVisible,
                         statsSnapshot = statsSnapshot,
                         nextEpisode = nextEpisodeInfo,
                         isSeriesEpisode = currentChannelType == ContentType.SERIES,
                         currentItemId = currentItemId,
-                        channelList = if (channelListVisible && channelGroups.isNotEmpty()) {
+                        channelList = if (channelListVisible && lineup.groups.isNotEmpty()) {
                             ChannelListUi(
-                                groups = channelGroups,
-                                groupIndex = channelGroupIndex.coerceIn(0, channelGroups.lastIndex),
+                                groups = lineup.groups,
+                                groupIndex = lineup.groupIndex.coerceIn(0, lineup.groups.lastIndex),
                                 currentChannelId = currentItemId,
-                                nowByChannelId = channelListNow,
-                                channelNumberOf = { numberById[it] },
+                                nowByChannelId = lineup.nowByChannelId,
+                                channelNumberOf = { lineup.numberById[it] },
                             )
                         } else null,
-                        onSelectChannelGroup = ::selectChannelGroup,
+                        onSelectChannelGroup = lineup::selectGroup,
                         onZapFromList = ::zapFromList,
                         onPlayerViewReady = { view -> playerViewRef = view },
-                        onSelectAspect = ::selectAspect,
-                        onSelectAudio = ::applyAudioSelection,
-                        onSelectSubtitle = ::applySubtitleSelection,
-                        onChangeSubtitleDelay = ::setSubtitleDelay,
-                        sleepRemainingMs = sleepRemainingMs,
-                        sleepChoice = sleepChoice,
-                        onSelectSleep = ::setSleepTimer,
-                        speed = speed.takeIf { currentChannelType != null && currentChannelType != ContentType.TV },
-                        onSelectSpeed = ::changeSpeed,
+                        onSelectAspect = settings::selectAspect,
+                        onSelectAudio = settings::selectAudio,
+                        onSelectSubtitle = settings::selectSubtitle,
+                        onChangeSubtitleDelay = subtitles::set,
+                        sleepRemainingMs = sleep.remainingMs,
+                        sleepChoice = sleep.choice,
+                        onSelectSleep = sleep::set,
+                        speed = settings.speed.takeIf { currentChannelType != null && currentChannelType != ContentType.TV },
+                        onSelectSpeed = settings::changeSpeed,
                         onRetryStream = {
                             autoRetryCount = 0
                             retryCurrent()
@@ -428,74 +394,21 @@ class PlayerActivity : ComponentActivity() {
         startJob?.cancel()
         startJob = lifecycleScope.launch {
             // Before prepare(): applied later they'd switch track or tunneling on a running stream.
-            val preferences = loadPlayerPreferences()
-            source = IptvApp.get().settings.sourceConfig.first()
-            choices.clear()
-            dao.playbackChoices(IptvApp.get().activeProfileId.value).forEach { choices[it.itemKey] = PlaybackChoice.of(it) }
+            settings.load()
+            val general = IptvApp.get().settings
+            frameRate.enabled = general.frameRateMatching.first()
+            source = general.sourceConfig.first()
             val resume = pendingResumeMs
             pendingResumeMs = 0L
-            initPlayer(resume, preferences)
+            initPlayer(resume)
         }
     }
 
-    private fun initPlayer(initialResumeMs: Long, preferences: PlayerPreferences) {
-        logAudioCapabilities()
-        // Route audio through the media stream, enable decoder fallback (many IPTV
-        // streams carry AC-3/E-AC-3 audio that the primary MediaCodec on the Formuler
-        // refuses — the fallback decoder then picks it up instead of silently dropping
-        // the audio track). `handleAudioFocus = true` makes ExoPlayer request focus so
-        // the Formuler's AudioManager actually unmutes our output stream.
-        val audioAttributes = AudioAttributes.Builder()
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .setUsage(C.USAGE_MEDIA)
-            .build()
-        val renderersFactory = DefaultRenderersFactory(this)
-            .setEnableDecoderFallback(true)
-        // Extractors factory with ALL the TS flags that matter for IPTV:
-        //  - ENABLE_HDMV_DTS_AUDIO_STREAMS: treats stream_type 0x82/0x85/0x86 as DTS (many
-        //    Xtream VOD MKV-over-TS streams use these).
-        //  - ALLOW_NON_IDR_KEYFRAMES: recover video/audio sync when the broadcaster doesn't
-        //    mark keyframes cleanly.
-        //  - DETECT_ACCESS_UNITS only for channels that need it, see [watchForPicture].
-        // Without these, AC-3 / DTS audio on MPEG-TS reports an empty sampleMimeType and
-        // the audio renderer rejects it as unsupported → silent video, exactly what we saw
-        // in logcat.
-        val extractorsFactory = extractors
-        // OkHttp follows http→https / load-balancer redirects that DefaultHttpDataSource refuses.
-        val dataSourceFactory = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(HttpClient.streaming))
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
-        val p = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
-            .setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(
-                        DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                        DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                        BUFFER_FOR_PLAYBACK_MS,
-                        BUFFER_AFTER_REBUFFER_MS,
-                    )
-                    .build(),
-            )
-            .build()
-        // Both `setExceedAudioConstraintsIfNecessary` and
-        // `setExceedRendererCapabilitiesIfNecessary` live on DefaultTrackSelector.Parameters,
-        // not on the plain TrackSelectionParameters builder returned by buildUpon(). The TS
-        // flags + `.setEnableDecoderFallback(true)` above already handle the main IPTV
-        // failure mode (Formuler decoder reporting "unsupported" for AC-3/DTS), so we leave
-        // the selector at defaults rather than switching to DefaultTrackSelector.
+    private fun initPlayer(initialResumeMs: Long) {
+        logAudioCapabilities(this)
+        val p = buildPlayer(this, extractors)
         p.volume = 1f
-        this.preferences = preferences
-        tunneling = preferences.tunneling
-        frameRateMatching = preferences.frameRateMatching
-        p.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
-            frameRateProbe.add(presentationTimeUs)?.let { fps ->
-                runOnUiThread {
-                    Log.i(TAG, "Measured frame rate: $fps fps")
-                    matchDisplayToFrameRate(fps)
-                }
-            }
-        }
+        p.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ -> frameRate.onFrame(presentationTimeUs) }
         p.addAnalyticsListener(object : AnalyticsListener {
             override fun onVideoInputFormatChanged(
                 eventTime: AnalyticsListener.EventTime,
@@ -503,7 +416,7 @@ class PlayerActivity : ComponentActivity() {
                 decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
             ) {
                 Log.i(TAG, "Video format ${format.width}x${format.height} @ ${format.frameRate} fps (${format.sampleMimeType})")
-                if (format.frameRate > 0f) matchDisplayToFrameRate(format.frameRate) else frameRateProbe.reset()
+                frameRate.onFormat(format.frameRate)
             }
 
             override fun onDroppedVideoFrames(
@@ -531,7 +444,7 @@ class PlayerActivity : ComponentActivity() {
                 when (state) {
                     Player.STATE_READY -> {
                         reconnecting = false
-                        measureFrameRate()
+                        frameRate.measure()
                         stableJob?.cancel()
                         stableJob = lifecycleScope.launch {
                             delay(STABLE_PLAYBACK_MS)
@@ -545,7 +458,7 @@ class PlayerActivity : ComponentActivity() {
                                 // If the user dismissed the "Volgende aflevering"-overlay
                                 // they're done with the queue — respect that instead of
                                 // auto-advancing anyway.
-                                val done = nextEpisodeCancelled || sleepChoice == SleepTimer.AFTER_EPISODE
+                                val done = nextEpisodeCancelled || sleep.choice == SleepTimer.AFTER_EPISODE
                                 if (!done && currentIndex < channels.size - 1) channelStep(+1) else finish()
                             }
                             ContentType.MOVIE -> if (liveReturn != null) returnToLive() else finish()
@@ -586,46 +499,14 @@ class PlayerActivity : ComponentActivity() {
                 // Fall through: pop a full-screen overlay rather than a Toast — on TV a
                 // 2-line toast in the corner is easy to miss, and the user then sits
                 // staring at a black screen wondering whether to touch anything.
-                showError(channel, describeError(error, httpStatus), error.errorCodeName.removePrefix("ERROR_CODE_"))
+                showError(channel, describePlaybackError(error, httpStatus), error.errorCodeName.removePrefix("ERROR_CODE_"))
             }
 
-            override fun onCues(cueGroup: CueGroup) {
-                if (subtitleDelayMs <= 0L) {
-                    displayedCues = cueGroup.cues
-                    return
-                }
-                val pos = player?.currentPosition ?: return
-                synchronized(cueQueue) {
-                    cueQueue.addLast(DelayedCue(pos, cueGroup.cues))
-                }
-                if (cueJob?.isActive != true) startCueLoop()
-            }
+            override fun onCues(cueGroup: CueGroup) = subtitles.onCues(cueGroup.cues)
 
             override fun onTracksChanged(tracks: Tracks) {
-                tracksSnapshot = TracksSnapshot.from(tracks)
-                restoreTracks(tracksSnapshot)
-                // Diagnostic: dump the audio track summary so we can see in logcat which
-                // codec / channel-count was picked (or skipped). Filter by tag `PlayerActivity`
-                // — e.g. `adb logcat | grep PlayerActivity`.
-                val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-                if (audio.isEmpty()) {
-                    Log.w(TAG, "onTracksChanged: stream has NO audio tracks")
-                } else {
-                    audio.forEachIndexed { gi, g ->
-                        (0 until g.length).forEach { ti ->
-                            val f = g.getTrackFormat(ti)
-                            val selected = g.isTrackSelected(ti)
-                            val supported = g.isTrackSupported(ti)
-                            Log.i(
-                                TAG,
-                                "audio g=$gi t=$ti sampleMime=${f.sampleMimeType} " +
-                                    "containerMime=${f.containerMimeType} codec=${f.codecs} " +
-                                    "ch=${f.channelCount} sr=${f.sampleRate} " +
-                                    "lang=${f.language} selected=$selected supported=$supported",
-                            )
-                        }
-                    }
-                }
+                settings.onTracksChanged(tracks)
+                logAudioTracks(tracks)
             }
         })
         player = p
@@ -651,7 +532,7 @@ class PlayerActivity : ComponentActivity() {
                 delay(500L)
                 val p = player ?: continue
                 val channel = channels.getOrNull(currentIndex) ?: continue
-                if (channel.type != ContentType.SERIES || nextEpisodeCancelled || sleepChoice == SleepTimer.AFTER_EPISODE) {
+                if (channel.type != ContentType.SERIES || nextEpisodeCancelled || sleep.choice == SleepTimer.AFTER_EPISODE) {
                     if (nextEpisodeInfo != null) nextEpisodeInfo = null
                     continue
                 }
@@ -681,35 +562,6 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun startCueLoop() {
-        cueJob?.cancel()
-        cueJob = lifecycleScope.launch {
-            while (isActive && subtitleDelayMs > 0L) {
-                delay(50L)
-                val pos = player?.currentPosition ?: continue
-                var latest: List<Cue>? = null
-                synchronized(cueQueue) {
-                    while (cueQueue.isNotEmpty() &&
-                        cueQueue.first().receivedAtMs + subtitleDelayMs <= pos
-                    ) {
-                        latest = cueQueue.removeFirst().cues
-                    }
-                }
-                latest?.let { displayedCues = it }
-            }
-        }
-    }
-
-    private fun setSubtitleDelay(ms: Long) {
-        val clamped = ms.coerceIn(0L, MAX_SUBTITLE_DELAY_MS)
-        subtitleDelayMs = clamped
-        if (clamped > 0L && cueJob?.isActive != true) startCueLoop()
-        if (clamped == 0L) {
-            synchronized(cueQueue) { cueQueue.clear() }
-            displayedCues = player?.currentCues?.cues.orEmpty()
-        }
-    }
-
     private fun playChannel(index: Int, resumeMs: Long = 0L) {
         val channel = channels.getOrNull(index) ?: return
         val url = channel.streamUrl ?: return
@@ -735,18 +587,14 @@ class PlayerActivity : ComponentActivity() {
         // would never see it on episode 4 (same activity instance, cancelled flag sticks).
         nextEpisodeInfo = null
         nextEpisodeCancelled = false
-        // Drop any queued cues from the previous stream — their receivedAtMs references the
-        // old media timeline and would mis-fire on the new one.
-        synchronized(cueQueue) { cueQueue.clear() }
-        displayedCues = emptyList()
-        frameRateProbe.reset()
-        frameRateJob?.cancel()
+        subtitles.clear()
+        frameRate.reset()
         loadLiveProgramme(channel)
         rememberRecent(channel)
         // Still starting: the player picks up this item, from this position, when it is ready.
         val p = player ?: run { pendingResumeMs = resumeMs; return }
-        p.setPlaybackSpeed(if (channel.type == ContentType.TV) 1f else speed)
-        applyPreferences(p, choiceFor(channel))
+        p.setPlaybackSpeed(if (channel.type == ContentType.TV) 1f else settings.speed)
+        settings.applyTo(p, channel)
         applyTsFlags(channel)
         watchForPicture(channel)
         if (resumeMs > 0L) {
@@ -912,65 +760,6 @@ class PlayerActivity : ComponentActivity() {
         )
     }
 
-    private fun PlaybackException.httpStatus(): Int? = generateSequence<Throwable>(this) { it.cause }
-        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
-        .firstOrNull()?.responseCode
-
-    private fun describeError(error: PlaybackException, httpStatus: Int?): String {
-        if (httpStatus != null) {
-            val m = NetErrors.forStatus(httpStatus)
-            return if (m.arg != null) getString(m.res, m.arg) else getString(m.res)
-        }
-        return when (error.errorCode) {
-            in 2000..2999 -> NetErrors.describe(this, error.cause ?: error)
-            in 3000..3999 -> getString(R.string.player_err_format)
-            in 4000..4999 -> getString(R.string.player_err_decoder)
-            in 5000..5999 -> getString(R.string.player_err_audio)
-            else -> getString(R.string.error_generic)
-        }
-    }
-
-    /**
-     * Dump what the current audio output can accept (PCM? AC-3 passthrough? E-AC-3? DTS?)
-     * plus every audio decoder MediaCodec exposes, so we can tell the difference between
-     * "codec decoder is missing" and "HDMI passthrough is disabled" when a track reports
-     * `supported=false`.
-     */
-    private fun logAudioCapabilities() {
-        runCatching {
-            val caps = AudioCapabilities.getCapabilities(this)
-            val encodings = listOf(
-                AudioFormat.ENCODING_PCM_16BIT to "PCM_16",
-                AudioFormat.ENCODING_AC3 to "AC3",
-                AudioFormat.ENCODING_E_AC3 to "E_AC3",
-                AudioFormat.ENCODING_E_AC3_JOC to "E_AC3_JOC",
-                AudioFormat.ENCODING_DTS to "DTS",
-                AudioFormat.ENCODING_DTS_HD to "DTS_HD",
-                AudioFormat.ENCODING_DOLBY_TRUEHD to "TRUEHD",
-            )
-            val supported = encodings.filter { (enc, _) -> caps.supportsEncoding(enc) }
-                .joinToString(", ") { it.second }
-            Log.i(
-                TAG,
-                "AudioCapabilities: maxChannelCount=${caps.maxChannelCount} encodings=[$supported]",
-            )
-        }.onFailure { Log.w(TAG, "AudioCapabilities query failed", it) }
-
-        runCatching {
-            val mcl = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-            val audioDecoders = mcl.codecInfos
-                .asSequence()
-                .filter { !it.isEncoder }
-                .flatMap { info ->
-                    info.supportedTypes.asSequence().filter { it.startsWith("audio/") }
-                        .map { "${info.name}→$it" }
-                }
-                .toList()
-            Log.i(TAG, "audio decoders (${audioDecoders.size}):")
-            audioDecoders.forEach { Log.i(TAG, "  $it") }
-        }.onFailure { Log.w(TAG, "MediaCodecList query failed", it) }
-    }
-
     private fun startProgressLoop() {
         progressJob?.cancel()
         progressJob = lifecycleScope.launch {
@@ -1085,9 +874,9 @@ class PlayerActivity : ComponentActivity() {
             showBanner(channels[inList])
             return
         }
-        val numbered = numberedChannels.indexOfFirst { it.id == id }
+        val numbered = lineup.numbered.indexOfFirst { it.id == id }
         if (numbered >= 0) {
-            channels = numberedChannels
+            channels = lineup.numbered
             playChannel(numbered)
             showBanner(channels[numbered])
             return
@@ -1106,9 +895,9 @@ class PlayerActivity : ComponentActivity() {
         val prev = previousChannel ?: return
         var index = channels.indexOfFirst { it.id == prev.id }
         if (index < 0) {
-            val numbered = numberedChannels.indexOfFirst { it.id == prev.id }
+            val numbered = lineup.numbered.indexOfFirst { it.id == prev.id }
             if (numbered < 0) return
-            channels = numberedChannels
+            channels = lineup.numbered
             index = numbered
         }
         playChannel(index)
@@ -1116,7 +905,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun jumpToChannelNumber(n: Int) {
-        val indexJob = liveIndexJob
+        val indexJob = lineup.loading
         if (indexJob?.isActive == true) {
             // The numbering is still being built; until then a number means something else.
             lifecycleScope.launch {
@@ -1127,13 +916,13 @@ class PlayerActivity : ComponentActivity() {
         }
         // Live TV has a fixed numbering independent of the rail the user started from:
         // switch the zap list to it so ▲▼ continue from the chosen number.
-        if (numberedChannels.isNotEmpty() && channels.getOrNull(currentIndex)?.type == ContentType.TV) {
-            val index = indexOfNumber(n, numberedChannels.size) ?: return showUnknownNumber(n)
-            val target = numberedChannels[index]
-            if (channels !== numberedChannels) {
+        if (lineup.numbered.isNotEmpty() && channels.getOrNull(currentIndex)?.type == ContentType.TV) {
+            val index = indexOfNumber(n, lineup.numbered.size) ?: return showUnknownNumber(n)
+            val target = lineup.numbered[index]
+            if (channels !== lineup.numbered) {
                 val currentId = channels.getOrNull(currentIndex)?.id
-                channels = numberedChannels
-                currentIndex = numberedChannels.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+                channels = lineup.numbered
+                currentIndex = lineup.numbered.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
             }
             playChannel(index)
             showBanner(target)
@@ -1153,82 +942,26 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Builds the fixed live numbering and the channel-list groups: favourites (in the
-     * user's order) first, then every category in catalogue order.
-     */
-    private fun loadLiveIndex() {
-        if (liveIndexJob?.isActive == true || numberedChannels.isNotEmpty()) return
-        liveIndexJob = lifecycleScope.launch {
-            val index = withContext(Dispatchers.IO) {
-                nl.vanvrouwerff.iptv.data.live.LiveChannelIndex.load(
-                    dao = dao,
-                    profileId = IptvApp.get().activeProfileId.value,
-                    favoritesLabel = getString(R.string.channel_list_favorites),
-                    uncategorizedLabel = getString(R.string.channel_list_uncategorized),
-                    filter = IptvApp.get().contentFilter.first(),
-                )
-            }
-            val built = Triple(
-                index.numbered,
-                index.numberById,
-                index.groups.map { ChannelGroup(it.title, it.channels) },
-            )
-            numberedChannels = built.first
-            numberById = built.second
-            channelGroups = built.third
-            bannerChannel?.let { shown -> bannerChannelNumber = numberById[shown.id] ?: bannerChannelNumber }
-            if (openListWhenReady) {
-                openListWhenReady = false
-                openChannelList()
-            }
+    private fun loadLiveIndex() = lineup.load {
+        bannerChannel?.let { shown -> bannerChannelNumber = lineup.numberById[shown.id] ?: bannerChannelNumber }
+        if (openListWhenReady) {
+            openListWhenReady = false
+            openChannelList()
         }
     }
 
     private fun openChannelList() {
-        if (channelGroups.isEmpty()) {
+        if (lineup.groups.isEmpty()) {
             openListWhenReady = true
             loadLiveIndex()
             return
-        }
-        val current = channels.getOrNull(currentIndex)
-        val byTitle = channelGroups.indexOfFirst { g -> g.title == current?.groupTitle }
-        val containing = channelGroups.indexOfFirst { g -> g.channels.any { it.id == current?.id } }
-        channelGroupIndex = when {
-            channels.size == channelGroups.firstOrNull()?.channels?.size &&
-                channelGroups.firstOrNull()?.channels?.any { it.id == current?.id } == true -> 0
-            byTitle >= 0 -> byTitle
-            containing >= 0 -> containing
-            else -> 0
         }
         controlsVisible = false
         tracksOverlayVisible = false
         statsOverlayVisible = false
         bannerChannel = null
         channelListVisible = true
-        refreshChannelListNow()
-    }
-
-    private fun selectChannelGroup(index: Int) {
-        channelGroupIndex = index
-        refreshChannelListNow()
-    }
-
-    private fun refreshChannelListNow() {
-        val group = channelGroups.getOrNull(channelGroupIndex) ?: return
-        channelListNowJob?.cancel()
-        channelListNowJob = lifecycleScope.launch {
-            val now = System.currentTimeMillis()
-            val keys = group.channels.mapNotNull { it.epgChannelId }.distinct()
-            val programmes = withContext(Dispatchers.IO) {
-                keys.chunked(500).flatMap { dao.nowPlayingForKeys(it, now) }
-            }.associateBy { it.channelKey }
-            channelListNow = group.channels.mapNotNull { ch ->
-                val p = ch.epgChannelId?.let(programmes::get) ?: return@mapNotNull null
-                val span = (p.stopMs - p.startMs).coerceAtLeast(1L)
-                ch.id to NowInfo(p.title, (now - p.startMs).toFloat() / span)
-            }.toMap()
-        }
+        lineup.selectGroupOf(channels.getOrNull(currentIndex), channels.size)
     }
 
     private fun zapFromList(group: ChannelGroup, channel: Channel) {
@@ -1244,7 +977,7 @@ class PlayerActivity : ComponentActivity() {
     /** Show the info banner for `ch` and auto-hide after BANNER_MS. */
     private fun showBanner(ch: Channel, index: Int = currentIndex) {
         bannerChannel = ch
-        bannerChannelNumber = numberById[ch.id] ?: (index + 1)
+        bannerChannelNumber = lineup.numberById[ch.id] ?: (index + 1)
         // Start empty so the banner pops immediately; the EPG lookup populates async and
         // the UI updates in-place. A single Room hit per zap is negligible next to the
         // player prepare() cost and gives the user a real "Nu:" line instead of stale.
@@ -1290,143 +1023,10 @@ class PlayerActivity : ComponentActivity() {
         if (n != null) jumpToChannelNumber(n)
     }
 
-    private fun applyAudioSelection(trackIndex: Int, groupIndex: Int) {
-        val group = tracksSnapshot.audioGroups.getOrNull(groupIndex) ?: return
-        selectTrack(group, trackIndex)
-        val picked = TrackChoice.of(tracksSnapshot.audioGroups.options(), tracksSnapshot.audioGroups.flatIndex(groupIndex, trackIndex))
-        rememberChoice { it.copy(audio = picked) }
-    }
-
-    private fun applySubtitleSelection(trackIndex: Int?, groupIndex: Int?) {
-        if (trackIndex == null || groupIndex == null) {
-            // "Uit" — wipe any override on subtitles.
-            val p = player ?: return
-            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .build()
-            rememberChoice { it.copy(subtitle = null, subtitlesOff = true) }
-            return
-        }
-        val groups = tracksSnapshot.subtitleGroups
-        selectTrack(groups.getOrNull(groupIndex) ?: return, trackIndex)
-        val picked = TrackChoice.of(groups.options(), groups.flatIndex(groupIndex, trackIndex))
-        rememberChoice { it.copy(subtitle = picked, subtitlesOff = false) }
-    }
-
-    private fun selectTrack(group: TrackGroupSummary, trackIndex: Int) {
-        val p = player ?: return
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(group.mediaGroup.type, false)
-            .setOverrideForType(TrackSelectionOverride(group.mediaGroup, trackIndex))
-            .build()
-    }
-
-    private fun selectAspect(mode: AspectMode) {
-        aspectMode = mode
-        rememberChoice { it.copy(aspect = mode) }
-    }
-
-    private fun choiceFor(channel: Channel): PlaybackChoice =
-        PlaybackChoice.keyOf(channel, seriesMeta?.seriesChannelId)?.let(choices::get) ?: PlaybackChoice()
-
-    private fun rememberChoice(change: (PlaybackChoice) -> PlaybackChoice) {
-        val key = playingChannel?.let { PlaybackChoice.keyOf(it, seriesMeta?.seriesChannelId) } ?: return
-        val choice = change(choices[key] ?: PlaybackChoice())
-        choices[key] = choice
-        val row = choice.toEntity(IptvApp.get().activeProfileId.value, key, System.currentTimeMillis())
-        IptvApp.get().appScope.launch { dao.savePlaybackChoice(row) }
-    }
-
-    /**
-     * Language alone, set before the stream starts, can't tell two tracks of the same language
-     * apart. Once the tracks are known this picks the exact one.
-     */
-    private fun restoreTracks(tracks: TracksSnapshot) {
-        val choice = playingChannel?.let(::choiceFor) ?: return
-        choice.audio?.let { restoreTrack(tracks.audioGroups, it) }
-        choice.subtitle?.let { restoreTrack(tracks.subtitleGroups, it) }
-    }
-
-    private fun restoreTrack(groups: List<TrackGroupSummary>, choice: TrackChoice) {
-        val (group, track) = choice.find(groups.options())?.let(groups::at) ?: return
-        val override = player?.trackSelectionParameters?.overrides?.get(group.mediaGroup)
-        // Asked for already: a track this device can't play never becomes the selected one.
-        if (group.selectedIndex == track || override?.trackIndices == listOf(track)) return
-        selectTrack(group, track)
-    }
-
-    private class PlayerPreferences(
-        val aspect: String,
-        val audioLanguage: String,
-        val subtitleLanguage: String,
-        val tunneling: Boolean,
-        val frameRateMatching: Boolean,
-    )
-
-    private suspend fun loadPlayerPreferences(): PlayerPreferences {
-        val settings = IptvApp.get().settings
-        return PlayerPreferences(
-            aspect = settings.playerAspect.first(),
-            audioLanguage = settings.preferredAudioLanguage.first(),
-            subtitleLanguage = settings.preferredSubtitleLanguage.first(),
-            tunneling = settings.hardwareAvSync.first(),
-            frameRateMatching = settings.frameRateMatching.first(),
-        )
-    }
-
-    /** What was set for this item, and for the rest the defaults from Instellingen. */
-    private fun applyPreferences(p: ExoPlayer, choice: PlaybackChoice) {
-        val defaults = preferences ?: return
-        aspectMode = choice.aspect
-            ?: runCatching { AspectMode.valueOf(defaults.aspect) }.getOrDefault(AspectMode.FIT)
-        val subtitles = defaults.subtitleLanguage
-        val subtitlesOff = choice.subtitlesOff || (choice.subtitle == null && subtitles == "off")
-        val builder = p.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setPreferredAudioLanguage(choice.audio?.language ?: defaults.audioLanguage.ifBlank { null })
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitlesOff)
-            .setPreferredTextLanguage(choice.subtitle?.language ?: subtitles.takeIf { it.isNotBlank() && it != "off" })
-        (builder as? DefaultTrackSelector.Parameters.Builder)?.setTunnelingEnabled(tunneling && p.playbackParameters.speed == 1f)
-        p.trackSelectionParameters = builder.build()
-    }
-
-    private fun setSleepTimer(minutes: Int) {
-        sleepJob?.cancel()
-        player?.volume = 1f
-        sleepChoice = minutes
-        sleepRemainingMs = minutes.coerceAtLeast(0) * 60_000L
-        if (minutes <= 0) return
-        sleepEndsAt = SystemClock.elapsedRealtime() + sleepRemainingMs
-        sleepJob = lifecycleScope.launch {
-            while (true) {
-                delay(500)
-                val left = sleepEndsAt - SystemClock.elapsedRealtime()
-                sleepRemainingMs = left.coerceAtLeast(0L)
-                if (left <= 0) {
-                    player?.pause()
-                    finish()
-                    return@launch
-                }
-                player?.volume = SleepTimer.volume(left)
-            }
-        }
-    }
-
-    private fun changeSpeed(value: Float) {
-        speed = value
-        val p = player ?: return
-        p.setPlaybackSpeed(value)
-        // Tunneled audio plays at the decoder's own pace and ignores the speed.
-        val builder = p.trackSelectionParameters.buildUpon()
-        (builder as? DefaultTrackSelector.Parameters.Builder)?.setTunnelingEnabled(tunneling && value == 1f)
-        p.trackSelectionParameters = builder.build()
-    }
-
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val isOk = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
-        if (isOk && sleepRemainingMs in 1..SleepTimer.NOTICE_MS) {
-            if (event.action == KeyEvent.ACTION_UP) setSleepTimer(0)
+        if (isOk && sleep.isAboutToEnd) {
+            if (event.action == KeyEvent.ACTION_UP) sleep.set(0)
             return true
         }
         // Here and not in onKeyDown: a button of the error screen would take the OK.
@@ -1703,54 +1303,15 @@ class PlayerActivity : ComponentActivity() {
             canStartOver = current.type == ContentType.TV && current.archiveDays > 0 && liveProgramme != null,
             isFavorite = current.id in favoriteIds,
             live = if (current.type != ContentType.TV) null
-            else BannerInfo(current, liveProgramme, liveNext, numberById[current.id] ?: (currentIndex + 1)),
+            else BannerInfo(current, liveProgramme, liveNext, lineup.numberById[current.id] ?: (currentIndex + 1)),
             seekTargetMs = seek.targetMs,
             focusToken = controlsFocusToken,
         )
     }
 
-    /** Fallback when neither the container nor the frame callbacks give a frame rate (tunneled TS). */
-    private fun measureFrameRate() {
-        if (!frameRateMatching || frameRateProbe.hasReported()) return
-        frameRateJob?.cancel()
-        val p = player ?: return
-        frameRateJob = lifecycleScope.launch {
-            delay(FRAME_RATE_SETTLE_MS)
-            val c0 = p.videoDecoderCounters?.renderedOutputBufferCount ?: return@launch
-            val t0 = android.os.SystemClock.elapsedRealtime()
-            delay(FRAME_RATE_WINDOW_MS)
-            if (player !== p || !p.isPlaying || frameRateProbe.hasReported()) return@launch
-            val c1 = p.videoDecoderCounters?.renderedOutputBufferCount ?: return@launch
-            val seconds = (android.os.SystemClock.elapsedRealtime() - t0) / 1000f
-            val measured = (c1 - c0) / seconds
-            val fps = FrameRateProbe.snap(measured) ?: return@launch
-            frameRateProbe.markReported()
-            Log.i(TAG, "Measured frame rate: $measured → $fps fps")
-            matchDisplayToFrameRate(fps)
-        }
-    }
-
-    private fun matchDisplayToFrameRate(fps: Float) {
-        if (!frameRateMatching) return
-        val display = window.decorView.display ?: return
-        val current = display.mode
-        fun toMode(m: android.view.Display.Mode) =
-            FrameRateMatcher.Mode(m.modeId, m.physicalWidth, m.physicalHeight, m.refreshRate)
-        val target = FrameRateMatcher.pick(
-            fps = fps,
-            current = toMode(current),
-            available = display.supportedModes.map(::toMode),
-        ) ?: return
-        if (window.attributes.preferredDisplayModeId == target.id) return
-        Log.i(TAG, "Frame rate $fps fps: switching display to ${target.width}x${target.height}@${target.refreshRate}")
-        window.attributes = window.attributes.also { it.preferredDisplayModeId = target.id }
-    }
-
     override fun onStop() {
         super.onStop()
-        if (window.attributes.preferredDisplayModeId != 0) {
-            window.attributes = window.attributes.also { it.preferredDisplayModeId = 0 }
-        }
+        frameRate.restoreDisplay()
         commitSeek()
         val p = player
         val current = channels.getOrNull(currentIndex)
@@ -1771,10 +1332,7 @@ class PlayerActivity : ComponentActivity() {
         progressJob = null
         statsJob?.cancel()
         statsJob = null
-        cueJob?.cancel()
-        cueJob = null
-        synchronized(cueQueue) { cueQueue.clear() }
-        displayedCues = emptyList()
+        subtitles.stop()
         bannerJob?.cancel()
         bannerJob = null
         numericJob?.cancel()
@@ -1785,7 +1343,7 @@ class PlayerActivity : ComponentActivity() {
         stableJob = null
         pictureJob?.cancel()
         recentJob?.cancel()
-        setSleepTimer(0)
+        sleep.set(0)
         buffering = false
         reconnecting = false
         nextEpisodeJob?.cancel()
@@ -1836,9 +1394,6 @@ class PlayerActivity : ComponentActivity() {
         private const val UNKNOWN_NUMBER_MS = 2_500L
         /** Longer than the pause before a held key starts repeating (about half a second). */
         private const val SEEK_RELEASE_TIMEOUT_MS = 900L
-        /** Media3 waits for 2.5 and 5 seconds; less makes zapping feel like television. */
-        private const val BUFFER_FOR_PLAYBACK_MS = 1_000
-        private const val BUFFER_AFTER_REBUFFER_MS = 2_000
         private val SEEK_KEYS = setOf(
             KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_DPAD_RIGHT,
@@ -1854,7 +1409,6 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BACK,
             KeyEvent.KEYCODE_ESCAPE,
         )
-        private const val MAX_SUBTITLE_DELAY_MS = 10_000L
         /** Silent-retry budgets before the error screen shows; pauses double from one second. */
         private const val MAX_LIVE_RETRY = 4
         private const val MAX_VOD_RETRY = 2
@@ -1866,106 +1420,5 @@ class PlayerActivity : ComponentActivity() {
         /** Remaining-playback threshold that triggers the "Volgende aflevering"-overlay. */
         const val NEXT_EPISODE_WINDOW_MS: Long = 15_000L
         private const val TAG = "PlayerActivity"
-        private const val FRAME_RATE_SETTLE_MS = 2_500L
-        private const val FRAME_RATE_WINDOW_MS = 2_000L
     }
-}
-
-enum class AspectMode { FIT, FILL, ZOOM }
-
-data class BannerInfo(
-    val channel: Channel,
-    val now: nl.vanvrouwerff.iptv.data.db.ProgrammeEntity?,
-    val next: nl.vanvrouwerff.iptv.data.db.ProgrammeEntity?,
-    val channelNumber: Int?,
-)
-
-/**
- * Live state for the "Volgende aflevering"-overlay. Populated during the last
- * [NEXT_EPISODE_WINDOW_MS] of a series episode when the queue has another episode
- * waiting; the overlay counts down and the player auto-advances on zero.
- */
-data class NextEpisodeInfo(
-    val nextName: String,
-    val secondsRemaining: Int,
-)
-
-data class ErrorState(
-    val channelName: String,
-    val message: String,
-    /** Technical code for support, shown small. */
-    val detail: String?,
-    val canSkip: Boolean,
-)
-
-data class StatsSnapshot(
-    val resolution: String,
-    val bitrate: String,
-    val codec: String,
-    val bufferMs: Long,
-    val droppedFrames: Int,
-)
-
-/**
- * Flattened view of the current Tracks object so the Compose layer doesn't have to reach
- * into Media3 types. Only audio + subtitle rows are listed — the video renderer picks
- * adaptively and we don't want to expose that knob.
- */
-@OptIn(UnstableApi::class)
-data class TracksSnapshot(
-    val audioGroups: List<TrackGroupSummary> = emptyList(),
-    val subtitleGroups: List<TrackGroupSummary> = emptyList(),
-    val subtitlesEnabled: Boolean = false,
-) {
-    companion object {
-        fun from(tracks: Tracks): TracksSnapshot {
-            val audio = mutableListOf<TrackGroupSummary>()
-            val subs = mutableListOf<TrackGroupSummary>()
-            var subsEnabled = false
-            tracks.groups.forEach { group ->
-                val formats = (0 until group.length).map { i -> group.getTrackFormat(i) }
-                val summary = TrackGroupSummary(
-                    mediaGroup = group.mediaTrackGroup,
-                    formats = formats,
-                    selectedIndex = (0 until group.length).firstOrNull { group.isTrackSelected(it) },
-                )
-                when (group.type) {
-                    C.TRACK_TYPE_AUDIO -> audio.add(summary)
-                    C.TRACK_TYPE_TEXT -> {
-                        subs.add(summary)
-                        if (summary.selectedIndex != null) subsEnabled = true
-                    }
-                    else -> Unit
-                }
-            }
-            return TracksSnapshot(
-                audioGroups = audio,
-                subtitleGroups = subs,
-                subtitlesEnabled = subsEnabled,
-            )
-        }
-    }
-}
-
-@OptIn(UnstableApi::class)
-data class TrackGroupSummary(
-    val mediaGroup: androidx.media3.common.TrackGroup,
-    val formats: List<Format>,
-    val selectedIndex: Int?,
-)
-
-/** All tracks of these groups in one list, the way [TrackChoice] counts them. */
-private fun List<TrackGroupSummary>.options(): List<TrackOption> =
-    flatMap { group -> group.formats.map { TrackOption(it.language, it.label) } }
-
-private fun List<TrackGroupSummary>.flatIndex(groupIndex: Int, trackIndex: Int): Int =
-    take(groupIndex).sumOf { it.formats.size } + trackIndex
-
-private fun List<TrackGroupSummary>.at(flatIndex: Int): Pair<TrackGroupSummary, Int>? {
-    var left = flatIndex
-    forEach { group ->
-        if (left < group.formats.size) return group to left
-        left -= group.formats.size
-    }
-    return null
 }
