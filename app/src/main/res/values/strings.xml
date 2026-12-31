@@ -221,6 +221,8 @@
     <string name="guide_no_data">Geen programmagegevens</string>
     <string name="player_remaining">nog %1$s   ·   klaar om %2$s</string>
     <string name="player_live">LIVE</string>
+    <string name="player_behind_live">%1$s achter live</string>
+    <string name="player_go_live">Naar live</string>
     <string name="player_pause">Pauze</string>
     <string name="player_play">Afspelen</string>
     <string name="player_tracks">Ondertitels en opties</string>

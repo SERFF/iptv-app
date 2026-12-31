@@ -25,6 +25,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -155,6 +156,8 @@ class PlayerActivity : ComponentActivity() {
     private var channelListVisible by mutableStateOf(false)
     private var openListWhenReady = false
 
+    private val livePause by lazy { LivePause(cacheDir.resolve("livepause")) }
+    private var pauseLimitJob: Job? = null
     private val lineup = LiveLineup(this, lifecycleScope) { dao }
     private val settings = TrackSettings({ player }, { playingChannel }, { seriesMeta?.seriesChannelId })
     private val frameRate = DisplayFrameRate(this, lifecycleScope) { player }
@@ -233,6 +236,11 @@ class PlayerActivity : ComponentActivity() {
                         onPreviousChannel = {
                             hideControls()
                             flipLastChannel()
+                        },
+                        behindLiveMs = { livePause.behindMs },
+                        onGoLive = {
+                            hideControls()
+                            retryCurrent()
                         },
                         onStartOver = {
                             hideControls()
@@ -420,7 +428,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun initPlayer(initialResumeMs: Long) {
         logAudioCapabilities(this)
-        val p = buildPlayer(this, extractors, http)
+        val p = buildPlayer(this, extractors, livePause.factory(DefaultDataSource.Factory(this, http)))
         p.volume = 1f
         p.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ -> frameRate.onFrame(presentationTimeUs) }
         p.addAnalyticsListener(object : AnalyticsListener {
@@ -443,9 +451,20 @@ class PlayerActivity : ComponentActivity() {
         })
         p.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                // Paused: let the screensaver take over, so a still frame can't burn in.
-                if (playWhenReady) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                pauseLimitJob?.cancel()
+                if (playWhenReady) {
+                    livePause.resume()
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    return
+                }
+                livePause.pause()
+                pauseLimitJob = lifecycleScope.launch {
+                    // The screensaver ends playback, and with it the broadcast that is being kept.
+                    if (livePause.isKeeping) delay(LIVE_PAUSE_MAX_MS)
+                    livePause.stopKeeping()
+                    // Paused: let the screensaver take over, so a still frame can't burn in.
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
             }
 
             override fun onRenderedFirstFrame() {
@@ -625,6 +644,8 @@ class PlayerActivity : ComponentActivity() {
             p.setMediaItem(mediaItem(channel, url))
         }
         p.prepare()
+        // Paused on the previous channel: zapping starts the next one.
+        p.playWhenReady = true
         val app = IptvApp.get()
         val profileId = app.activeProfileId.value
         if (Catchup.isCatchupId(channel.id)) return
@@ -658,6 +679,8 @@ class PlayerActivity : ComponentActivity() {
     private fun mediaItem(channel: Channel, stored: String): MediaItem {
         val (url, headers) = StreamHeaders.split(StreamAddress.open(stored, source))
         http.setDefaultRequestProperties(headers)
+        livePause.reset()
+        livePause.live = channel.type == ContentType.TV
         // Only names here: this part is shown to the system and to other apps.
         val about = MediaMetadata.Builder()
             .setTitle(channel.name)
@@ -1200,7 +1223,11 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_MEDIA_PLAY,
             KeyEvent.KEYCODE_MEDIA_PAUSE,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                togglePlayPause()
+                when (keyCode) {
+                    KeyEvent.KEYCODE_MEDIA_PLAY -> player?.play()
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> player?.pause()
+                    else -> togglePlayPause()
+                }
                 showControls()
                 true
             }
@@ -1267,6 +1294,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun showControls() {
+        // They would take the focus away from the buttons of the error.
+        if (errorOverlay != null) return
         channelListVisible = false
         controlsFocusToken++
         controlsVisible = true
@@ -1383,6 +1412,8 @@ class PlayerActivity : ComponentActivity() {
         stableJob = null
         pictureJob?.cancel()
         recentJob?.cancel()
+        pauseLimitJob?.cancel()
+        livePause.reset()
         sleep.set(0)
         buffering = false
         reconnecting = false
@@ -1455,6 +1486,8 @@ class PlayerActivity : ComponentActivity() {
         private const val MAX_LIVE_RETRY = 4
         private const val MAX_VOD_RETRY = 2
         private const val AUTO_RETRY_DELAY_MS = 1_000L
+        /** How long a paused broadcast is kept; a still picture shouldn't stay on for longer either. */
+        private const val LIVE_PAUSE_MAX_MS = 30L * 60_000L
         private const val NO_PICTURE_STEP_MS = 1_000L
         private const val NO_PICTURE_CHECKS = 6
         private const val RECENT_AFTER_MS = 15_000L

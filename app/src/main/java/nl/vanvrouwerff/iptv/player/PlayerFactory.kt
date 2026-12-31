@@ -9,8 +9,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -24,9 +23,9 @@ private const val TAG = "PlayerActivity"
 private const val BUFFER_FOR_PLAYBACK_MS = 1_000
 private const val BUFFER_AFTER_REBUFFER_MS = 2_000
 
-/** A player set up for IPTV streams. [extractors] holds the flags for broadcast streams, [http] the headers. */
+/** A player set up for IPTV streams. [extractors] holds the flags for broadcast streams, [source] gets the bytes. */
 @OptIn(UnstableApi::class)
-internal fun buildPlayer(context: Context, extractors: DefaultExtractorsFactory, http: OkHttpDataSource.Factory): ExoPlayer {
+internal fun buildPlayer(context: Context, extractors: DefaultExtractorsFactory, source: DataSource.Factory): ExoPlayer {
     // Route audio through the media stream, enable decoder fallback (many IPTV
     // streams carry AC-3/E-AC-3 audio that the primary MediaCodec on the Formuler
     // refuses — the fallback decoder then picks it up instead of silently dropping
@@ -38,7 +37,6 @@ internal fun buildPlayer(context: Context, extractors: DefaultExtractorsFactory,
         .build()
     val renderersFactory = DefaultRenderersFactory(context)
         .setEnableDecoderFallback(true)
-    val dataSourceFactory = DefaultDataSource.Factory(context, http)
     // Both `setExceedAudioConstraintsIfNecessary` and
     // `setExceedRendererCapabilitiesIfNecessary` live on DefaultTrackSelector.Parameters,
     // not on the plain TrackSelectionParameters builder returned by buildUpon(). The TS
@@ -46,7 +44,7 @@ internal fun buildPlayer(context: Context, extractors: DefaultExtractorsFactory,
     // failure mode (Formuler decoder reporting "unsupported" for AC-3/DTS), so we leave
     // the selector at defaults rather than switching to DefaultTrackSelector.
     return ExoPlayer.Builder(context, renderersFactory)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractors))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(source, extractors))
         .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
         .setLoadControl(
             DefaultLoadControl.Builder()

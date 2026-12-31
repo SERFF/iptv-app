@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -90,6 +91,8 @@ fun PlayerControlsOverlay(
     ui: ControlsUi,
     playerProvider: () -> ExoPlayer?,
     onPlayPause: () -> Unit,
+    behindLiveMs: () -> Long,
+    onGoLive: () -> Unit,
     onSeekBy: (deltaMs: Long) -> Unit,
     onOpenTracks: () -> Unit,
     onFromStart: () -> Unit,
@@ -104,6 +107,8 @@ fun PlayerControlsOverlay(
     var durationMs by remember { mutableLongStateOf(0L) }
     var bufferedMs by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
+    // Whole seconds, so the screen isn't drawn anew for nothing.
+    var behindSecs by remember { mutableLongStateOf(0L) }
     var speed by remember { mutableFloatStateOf(1f) }
     val seekTarget by rememberUpdatedState(ui.seekTargetMs)
     LaunchedEffect(ui.seekTargetMs) { ui.seekTargetMs?.let { positionMs = it } }
@@ -115,6 +120,7 @@ fun PlayerControlsOverlay(
                 bufferedMs = p.bufferedPosition.coerceAtLeast(0L)
                 // Intent, not state: the button must not flip to "Afspelen" while buffering.
                 playing = p.playWhenReady
+                behindSecs = (behindLiveMs() / 1000).takeIf { it >= BEHIND_LIVE_SECS } ?: 0L
                 speed = p.playbackParameters.speed.coerceAtLeast(0.1f)
             }
             kotlinx.coroutines.delay(POLL_MS)
@@ -202,19 +208,29 @@ fun PlayerControlsOverlay(
                 Spacer(Modifier.height(14.dp))
             } else if (ui.isLive) {
                 Text(
-                    text = stringResource(R.string.player_live),
+                    text = if (behindSecs == 0L) stringResource(R.string.player_live) else stringResource(R.string.player_behind_live, formatClock(behindSecs * 1000)),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = IptvPalette.Accent,
+                    color = if (behindSecs == 0L) IptvPalette.Accent else Color.White,
                 )
                 Spacer(Modifier.height(12.dp))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 ControlButton(
                     icon = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                     label = stringResource(if (playing) R.string.player_pause else R.string.player_play),
                     onClick = onPlayPause,
                     modifier = Modifier.focusRequester(playFocus),
                 )
+                if (ui.isLive && behindSecs > 0L) {
+                    ControlButton(
+                        icon = Icons.Filled.SkipNext,
+                        label = stringResource(R.string.player_go_live),
+                        onClick = onGoLive,
+                    )
+                }
                 if (ui.isLive) {
                     ControlButton(
                         icon = Icons.AutoMirrored.Filled.List,
@@ -366,3 +382,5 @@ internal fun formatClock(ms: Long): String {
 }
 
 private const val POLL_MS = 500L
+/** A shorter delay is not worth mentioning: a live stream is never exactly live. */
+private const val BEHIND_LIVE_SECS = 5L
