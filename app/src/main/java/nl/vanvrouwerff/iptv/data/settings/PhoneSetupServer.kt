@@ -4,9 +4,10 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.io.BufferedReader
+import kotlinx.coroutines.runBlocking
+import nl.vanvrouwerff.iptv.data.backup.Backup
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
@@ -80,6 +81,18 @@ object PhoneSetupServer {
         _submission.value = null
     }
 
+    private val _uploaded = MutableStateFlow<Backup?>(null)
+    /** Backup sent from a phone, waiting for a yes on the TV; [dropUpload] when dealt with. */
+    val uploaded: StateFlow<Backup?> = _uploaded.asStateFlow()
+
+    fun dropUpload() {
+        _uploaded.value = null
+    }
+
+    /** Makes the file to download. Only set while the TV shows the backup screen: no download otherwise. */
+    @Volatile
+    var backupMaker: (suspend () -> ByteArray)? = null
+
     val isRunning: Boolean get() = socket != null
 
     private fun acceptLoop(server: ServerSocket) {
@@ -98,25 +111,13 @@ object PhoneSetupServer {
     private fun handle(client: Socket) {
         if (badRequests.get() >= MAX_BAD_REQUESTS) return
         client.soTimeout = 5_000
-        val input = CappedInputStream(client.getInputStream(), MAX_REQUEST_BYTES)
-        val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
-        val requestLine = reader.readLine() ?: return
-        val parts = requestLine.split(" ")
-        val method = parts.getOrNull(0).orEmpty()
-        val path = parts.getOrNull(1).orEmpty().substringBefore('?').trim('/')
-        var contentLength = 0
-        while (true) {
-            val line = reader.readLine() ?: break
-            if (line.isEmpty()) break
-            if (line.startsWith("Content-Length:", ignoreCase = true)) {
-                contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
-            }
-        }
+        val input = client.getInputStream().buffered()
+        val head = readHead(input) ?: return
+        val path = head.path.substringBefore('?').trim('/')
         val out = client.getOutputStream()
-        fun respond(status: String, html: String) {
-            val bytes = html.toByteArray(Charsets.UTF_8)
+        fun respond(status: String, bytes: ByteArray, headers: String) {
             out.write(
-                ("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\n" +
+                ("HTTP/1.1 $status\r\n$headers\r\n" +
                     "Content-Length: ${bytes.size}\r\nConnection: close\r\n" +
                     "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n" +
                     "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
@@ -126,22 +127,41 @@ object PhoneSetupServer {
             out.write(bytes)
             out.flush()
         }
-        if (!MessageDigest.isEqual(path.toByteArray(), token.toByteArray())) {
+        fun respond(status: String, html: String) =
+            respond(status, html.toByteArray(), "Content-Type: text/html; charset=utf-8")
+
+        if (!MessageDigest.isEqual(path.substringBefore('/').toByteArray(), token.toByteArray())) {
             badRequests.incrementAndGet()
             respond("404 Not Found", page("<p>Niet gevonden.</p>"))
             return
         }
-        when (method) {
-            "GET" -> respond("200 OK", page(FORM))
-            "POST" -> {
-                val body = CharArray(contentLength.coerceIn(0, MAX_REQUEST_BYTES))
-                var read = 0
-                while (read < body.size) {
-                    val n = reader.read(body, read, body.size - read)
-                    if (n < 0) break
-                    read += n
+        val action = path.substringAfter('/', "")
+        val makeBackup = backupMaker
+        when {
+            action == BACKUP_FILE && head.method == "GET" && makeBackup != null -> respond(
+                "200 OK",
+                runBlocking { makeBackup() },
+                "Content-Type: application/json\r\nContent-Disposition: attachment; filename=\"$BACKUP_FILE\"",
+            )
+            action == BACKUP_PAGE && head.method == "GET" -> respond("200 OK", page(backupPage(makeBackup != null)))
+            action == BACKUP_PAGE && head.method == "POST" -> {
+                val body = readBody(input, head.contentLength, MAX_BACKUP_BYTES)
+                when (val read = body?.let { multipartFile(it, head.boundary) }?.let(Backup::read)) {
+                    is Backup.Reading.Ok -> {
+                        _uploaded.value = read.backup
+                        respond("200 OK", page("<div class=\"ok\">✓</div><h1>Ontvangen</h1><p>Kijk op je tv en kies daar Terugzetten. Tot dan verandert er niets.</p>"))
+                    }
+                    Backup.Reading.TooNew ->
+                        respond("400 Bad Request", page("<h1>Nieuwere versie</h1><p>Deze reservekopie komt uit een nieuwere versie van de app. Werk de app op je tv eerst bij.</p>"))
+                    else ->
+                        respond("400 Bad Request", page("<h1>Geen reservekopie</h1><p>Dit bestand is geen reservekopie van deze app. Ga terug en kies $BACKUP_FILE.</p>"))
                 }
-                val fields = parseForm(String(body, 0, read))
+            }
+            action.isNotEmpty() -> respond("404 Not Found", page("<p>Niet gevonden.</p>"))
+            head.method == "GET" -> respond("200 OK", page(if (makeBackup != null) backupPage(true) else setupPage()))
+            head.method == "POST" -> {
+                val body = readBody(input, head.contentLength, MAX_FORM_BYTES) ?: return
+                val fields = parseForm(body.decodeToString())
                 _submission.value = Submission(
                     type = fields["type"].orEmpty().ifBlank { "xtream" },
                     m3uUrl = fields["m3u"].orEmpty().trim(),
@@ -153,6 +173,56 @@ object PhoneSetupServer {
             }
             else -> respond("405 Method Not Allowed", page("<p>Niet ondersteund.</p>"))
         }
+    }
+
+    private class Head(val method: String, val path: String, val contentLength: Int, val boundary: String?)
+
+    private fun readHead(input: InputStream): Head? {
+        val bytes = ByteArrayOutputStream()
+        var lineLength = 0
+        while (true) {
+            val b = input.read()
+            if (b < 0 || bytes.size() >= MAX_HEAD_BYTES) return null
+            bytes.write(b)
+            if (b == '\n'.code) {
+                if (lineLength == 0) break
+                lineLength = 0
+            } else if (b != '\r'.code) {
+                lineLength++
+            }
+        }
+        val lines = bytes.toByteArray().decodeToString().lines()
+        val request = lines.first().split(' ')
+        val headers = lines.drop(1).associate { it.substringBefore(':').trim().lowercase() to it.substringAfter(':', "").trim() }
+        return Head(
+            method = request.first(),
+            path = request.getOrNull(1).orEmpty(),
+            contentLength = headers["content-length"]?.toIntOrNull() ?: 0,
+            boundary = headers["content-type"]?.substringAfter("boundary=", "")?.substringBefore(';')?.trim('"')?.ifEmpty { null },
+        )
+    }
+
+    /** Null when it is more than [limit] bytes or breaks off halfway. */
+    private fun readBody(input: InputStream, length: Int, limit: Int): ByteArray? {
+        if (length !in 0..limit) return null
+        val body = ByteArray(length)
+        var read = 0
+        while (read < length) {
+            val n = input.read(body, read, length - read)
+            if (n < 0) return null
+            read += n
+        }
+        return body
+    }
+
+    /** The first file in a form that was sent as multipart. */
+    internal fun multipartFile(body: ByteArray, boundary: String?): ByteArray? {
+        if (boundary == null) return null
+        // One character per byte, so positions in the text are positions in the file.
+        val text = String(body, Charsets.ISO_8859_1)
+        val start = text.indexOf("\r\n\r\n", text.indexOf("--$boundary").also { if (it < 0) return null })
+        val end = text.indexOf("\r\n--$boundary", start + 4)
+        return if (start < 0 || end < 0) null else body.copyOfRange(start + 4, end)
     }
 
     internal fun parseForm(body: String): Map<String, String> = body.split('&')
@@ -195,10 +265,31 @@ object PhoneSetupServer {
           #x:checked~.tabs label[for=x],#m:checked~.tabs label[for=m]{background:#D81F45;color:#fff}
           #x:focus-visible~.tabs label[for=x],#m:focus-visible~.tabs label[for=m]{outline:2px solid #fff}
           #m:checked~.m3u{display:block} #m:checked~.xt{display:none}
-          button{margin-top:26px;width:100%;padding:16px;border:0;border-radius:12px;background:#D81F45;color:#fff;font-size:1.05rem;font-weight:700}
+          button,.button{display:block;text-align:center;text-decoration:none;margin-top:26px;width:100%;padding:16px;border:0;border-radius:12px;background:#D81F45;color:#fff;font-size:1.05rem;font-weight:700}
+          input[type=file]{width:100%;color:#F4F4F6;font-size:1rem} hr{border:0;border-top:1px solid #3A3E4B;margin:34px 0}
+          .alt{margin-top:26px;text-align:center} .alt a{color:#F4F4F6}
           .ok{width:64px;height:64px;border-radius:50%;background:#1F7A4D;display:grid;place-items:center;font-size:2rem;margin:24px 0}
         </style></head><body>$content</body></html>
     """.trimIndent()
+
+    private fun setupPage() = FORM + """<p class="alt"><a href="/$token/$BACKUP_PAGE">Reservekopie terugzetten</a></p>"""
+
+    private fun backupPage(withDownload: Boolean): String {
+        val download = if (!withDownload) "" else """
+            <h1>Reservekopie maken</h1>
+            <p>Bewaar profielen, favorieten, kijkposities en instellingen in een bestand op je telefoon.</p>
+            <a class="button" href="/$token/$BACKUP_FILE" download>Downloaden</a>
+            <hr>
+        """
+        return download + """
+            <h1>Reservekopie terugzetten</h1>
+            <p>Kies het bestand $BACKUP_FILE. Op je tv vraag ik eerst om een bevestiging.</p>
+            <form method="post" action="/$token/$BACKUP_PAGE" enctype="multipart/form-data">
+              <input type="file" name="file" accept=".json,application/json" required>
+              <button type="submit">Naar de tv sturen</button>
+            </form>
+        """
+    }
 
     private val FORM = """
         <h1>Je bron instellen</h1>
@@ -219,22 +310,13 @@ object PhoneSetupServer {
         </form>
     """.trimIndent()
 
-    /** Reads at most [limit] bytes, then reports end of stream. */
-    private class CappedInputStream(private val source: InputStream, private var limit: Int) : InputStream() {
-        override fun read(): Int {
-            if (limit <= 0) return -1
-            return source.read().also { if (it >= 0) limit-- }
-        }
-
-        override fun read(b: ByteArray, off: Int, len: Int): Int {
-            if (limit <= 0) return -1
-            return source.read(b, off, minOf(len, limit)).also { if (it > 0) limit -= it }
-        }
-    }
-
     private const val TAG = "PhoneSetupServer"
     private const val TOKEN_LENGTH = 8
     private const val WORKERS = 3
     private const val MAX_BAD_REQUESTS = 50
-    private const val MAX_REQUEST_BYTES = 16_384
+    private const val MAX_HEAD_BYTES = 16_384
+    private const val MAX_FORM_BYTES = 16_384
+    private const val MAX_BACKUP_BYTES = 8 * 1024 * 1024
+    private const val BACKUP_PAGE = "reservekopie"
+    private const val BACKUP_FILE = "iptv-reservekopie.json"
 }

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.PeopleAlt
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
@@ -89,6 +90,7 @@ private enum class SettingsTab(val titleRes: Int, val icon: ImageVector) {
     Playback(R.string.settings_section_display, Icons.Outlined.PlayCircle),
     Refresh(R.string.settings_section_refresh, Icons.Outlined.Sync),
     Profiles(R.string.settings_section_profiles, Icons.Outlined.PeopleAlt),
+    Backup(R.string.settings_section_backup, Icons.Outlined.Save),
     About(R.string.about_title, Icons.Outlined.Info),
 }
 
@@ -113,6 +115,7 @@ fun SettingsScreen(
 
     // A form sent from the phone is what the viewer is waiting for: show it.
     LaunchedEffect(state.filledFromPhone) { if (state.filledFromPhone) tab = SettingsTab.Source }
+    LaunchedEffect(state.uploadedBackup) { if (state.uploadedBackup != null) tab = SettingsTab.Backup }
     LaunchedEffect(Unit) {
         androidx.compose.runtime.withFrameNanos { }
         runCatching { menuFocus.requestFocus() }
@@ -187,6 +190,7 @@ fun SettingsScreen(
                                 },
                                 onRemovePin = { pinFlow = PinFlow.VerifyToRemove },
                             )
+                            SettingsTab.Backup -> BackupSection(state, vm)
                             SettingsTab.About -> AboutSection()
                         }
                     }
@@ -523,12 +527,12 @@ private fun AboutSection() {
 }
 
 @Composable
-private fun BodyText(text: String) {
+internal fun BodyText(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = IptvPalette.TextSecondary)
 }
 
 @Composable
-private fun Spinner() {
+internal fun Spinner() {
     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = IptvPalette.Accent)
 }
 

@@ -1,5 +1,6 @@
 package nl.vanvrouwerff.iptv.ui.settings
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +18,7 @@ import nl.vanvrouwerff.iptv.data.settings.SourceTestResult
 import nl.vanvrouwerff.iptv.data.settings.PhoneSetupServer
 import nl.vanvrouwerff.iptv.IptvApp
 import nl.vanvrouwerff.iptv.R
+import nl.vanvrouwerff.iptv.data.backup.Backup
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
 import nl.vanvrouwerff.iptv.data.settings.SourceState
 import nl.vanvrouwerff.iptv.data.xtream.XtreamAccount
@@ -53,7 +55,14 @@ data class SettingsUiState(
     val lastRefreshAtMs: Long = 0L,
     /** Subscription of the saved source; null for M3U and when the provider tells nothing. */
     val account: XtreamAccount? = null,
+    /** Put the login in the backup too. Off until the viewer asks for it, every time again. */
+    val backupWithLogin: Boolean = false,
+    /** Received from the phone, waiting for a yes. */
+    val uploadedBackup: Backup? = null,
+    val restore: RestoreState? = null,
 )
+
+enum class RestoreState { Busy, Done, DoneWithoutSource, Failed }
 
 /** Language choices offered for audio and subtitles, as ISO 639-1 codes ("" = no preference). */
 val LanguageChoices: List<String> = listOf("", "nl", "en", "de", "fr", "es", "it", "tr", "ar", "pl")
@@ -72,46 +81,8 @@ class SettingsViewModel : ViewModel() {
 
     init {
         viewModelScope.launch {
-            val stored = app.settings.sourceState.first()
-            val current = (stored as? SourceState.Ready)?.config
-            initialSource = current
-            when (current) {
-                is SourceConfig.M3u -> _state.update { it.copy(type = SourceType.M3u, m3uUrl = current.url) }
-                is SourceConfig.Xtream -> _state.update {
-                    it.copy(
-                        type = SourceType.Xtream,
-                        host = current.host,
-                        username = current.username,
-                        password = current.password,
-                    )
-                }
-                // The login can't be read any more: fill in what is still known.
-                null -> (stored as? SourceState.Locked)?.let { lost ->
-                    _state.update {
-                        it.copy(
-                            type = if (lost.isM3u) SourceType.M3u else SourceType.Xtream,
-                            host = lost.host,
-                            username = lost.username,
-                        )
-                    }
-                }
-            }
-            initialCategoryFilter = app.settings.categoryFilter.first()
-            _state.update {
-                it.copy(
-                    categoryFilter = initialCategoryFilter,
-                    autoRefreshEnabled = app.settings.autoRefreshEnabled.first(),
-                    autoRefreshHour = app.settings.autoRefreshHour.first(),
-                    trailersAutoplay = app.settings.trailersAutoplay.first(),
-                    startOnLastChannel = app.settings.startOnLastChannel.first(),
-                    hardwareAvSync = app.settings.hardwareAvSync.first(),
-                    frameRateMatching = app.settings.frameRateMatching.first(),
-                    parentalPinSet = app.settings.parentalPinSet.first(),
-                    playerAspect = app.settings.playerAspect.first(),
-                    audioLanguage = app.settings.preferredAudioLanguage.first(),
-                    subtitleLanguage = app.settings.preferredSubtitleLanguage.first(),
-                )
-            }
+            loadSource()
+            loadPreferences()
             // Only after the stored values are in: a phone submission must win over them.
             PhoneSetupServer.submission
                 .filterNotNull()
@@ -126,6 +97,9 @@ class SettingsViewModel : ViewModel() {
                 _state.update { it.copy(account = account) }
             }
         }
+        PhoneSetupServer.uploaded
+            .onEach { backup -> _state.update { it.copy(uploadedBackup = backup, restore = if (backup != null) null else it.restore) } }
+            .launchIn(viewModelScope)
         app.settings.lastRefreshSuccessAt
             .onEach { ts -> _state.update { it.copy(lastRefreshAtMs = ts) } }
             .launchIn(viewModelScope)
@@ -135,6 +109,81 @@ class SettingsViewModel : ViewModel() {
         app.refreshUseCase.lastError
             .onEach { e -> _state.update { it.copy(refreshError = e) } }
             .launchIn(viewModelScope)
+    }
+
+    private suspend fun loadSource() {
+        val stored = app.settings.sourceState.first()
+        val current = (stored as? SourceState.Ready)?.config
+        initialSource = current
+        when (current) {
+            is SourceConfig.M3u -> _state.update { it.copy(type = SourceType.M3u, m3uUrl = current.url) }
+            is SourceConfig.Xtream -> _state.update {
+                it.copy(
+                    type = SourceType.Xtream,
+                    host = current.host,
+                    username = current.username,
+                    password = current.password,
+                )
+            }
+            // The login can't be read any more: fill in what is still known.
+            null -> (stored as? SourceState.Locked)?.let { lost ->
+                _state.update {
+                    it.copy(
+                        type = if (lost.isM3u) SourceType.M3u else SourceType.Xtream,
+                        host = lost.host,
+                        username = lost.username,
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun loadPreferences() {
+        initialCategoryFilter = app.settings.categoryFilter.first()
+        _state.update {
+            it.copy(
+                categoryFilter = initialCategoryFilter,
+                autoRefreshEnabled = app.settings.autoRefreshEnabled.first(),
+                autoRefreshHour = app.settings.autoRefreshHour.first(),
+                trailersAutoplay = app.settings.trailersAutoplay.first(),
+                startOnLastChannel = app.settings.startOnLastChannel.first(),
+                hardwareAvSync = app.settings.hardwareAvSync.first(),
+                frameRateMatching = app.settings.frameRateMatching.first(),
+                parentalPinSet = app.settings.parentalPinSet.first(),
+                playerAspect = app.settings.playerAspect.first(),
+                audioLanguage = app.settings.preferredAudioLanguage.first(),
+                subtitleLanguage = app.settings.preferredSubtitleLanguage.first(),
+            )
+        }
+    }
+
+    fun setBackupWithLogin(enabled: Boolean) { _state.update { it.copy(backupWithLogin = enabled) } }
+
+    suspend fun makeBackup(): ByteArray = app.backups.make(withLogin = _state.value.backupWithLogin).encode()
+
+    fun restoreBackup() {
+        val backup = _state.value.uploadedBackup ?: return
+        PhoneSetupServer.dropUpload()
+        _state.update { it.copy(restore = RestoreState.Busy) }
+        // Must also finish when the viewer leaves the screen.
+        app.appScope.launch {
+            val oldFilter = app.settings.categoryFilter.first()
+            val result = runCatching { app.backups.restore(backup) }
+                .onFailure { Log.w("Settings", "restoring a backup failed", it) }
+            loadPreferences()
+            loadSource()
+            val hasSource = app.settings.sourceConfig.first() != null
+            _state.update {
+                it.copy(
+                    restore = when {
+                        result.isFailure -> RestoreState.Failed
+                        hasSource -> RestoreState.Done
+                        else -> RestoreState.DoneWithoutSource
+                    },
+                )
+            }
+            if (hasSource && (result.getOrDefault(false) || app.settings.categoryFilter.first() != oldFilter)) app.refreshUseCase()
+        }
     }
 
     private fun applyPhoneSubmission(sub: PhoneSetupServer.Submission) {

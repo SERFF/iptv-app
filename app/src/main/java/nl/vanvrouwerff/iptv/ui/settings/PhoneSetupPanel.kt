@@ -42,7 +42,13 @@ import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
  * screen and stops it again when the panel leaves the composition.
  */
 @Composable
-fun PhoneSetupPanel(modifier: Modifier = Modifier, qrSize: Dp = 160.dp, compact: Boolean = false) {
+fun PhoneSetupPanel(
+    modifier: Modifier = Modifier,
+    qrSize: Dp = 160.dp,
+    compact: Boolean = false,
+    titleRes: Int = R.string.phone_setup_title,
+    offlineRes: Int = R.string.phone_setup_offline,
+) {
     var url by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) {
         url = PhoneSetupServer.start()
@@ -54,7 +60,7 @@ fun PhoneSetupPanel(modifier: Modifier = Modifier, qrSize: Dp = 160.dp, compact:
         Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
             QrImage(qr, qrSize)
             Spacer(Modifier.width(20.dp))
-            PanelText(url, Modifier.weight(1f, fill = false))
+            PanelText(url, titleRes, offlineRes, Modifier.weight(1f, fill = false))
         }
     } else {
         Column(
@@ -65,7 +71,7 @@ fun PhoneSetupPanel(modifier: Modifier = Modifier, qrSize: Dp = 160.dp, compact:
         ) {
             QrImage(qr, qrSize)
             Spacer(Modifier.height(14.dp))
-            PanelText(url)
+            PanelText(url, titleRes, offlineRes)
         }
     }
 }
@@ -86,16 +92,16 @@ private fun QrImage(qr: ImageBitmap?, size: Dp) {
 }
 
 @Composable
-private fun PanelText(url: String?, modifier: Modifier = Modifier) {
+private fun PanelText(url: String?, titleRes: Int, offlineRes: Int, modifier: Modifier = Modifier) {
     Column(modifier = modifier) {
         Text(
-            text = stringResource(R.string.phone_setup_title),
+            text = stringResource(titleRes),
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
             color = IptvPalette.TextPrimary,
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = stringResource(if (url != null) R.string.phone_setup_body else R.string.phone_setup_offline),
+            text = stringResource(if (url != null) R.string.phone_setup_body else offlineRes),
             style = MaterialTheme.typography.bodySmall,
             color = IptvPalette.TextSecondary,
         )

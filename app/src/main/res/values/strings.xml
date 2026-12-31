@@ -268,6 +268,28 @@
     <string name="settings_test_ok">Verbinding werkt: %1$s zenders, %2$s films, %3$s series gevonden.</string>
     <string name="settings_test_bad_login">Inloggen mislukt. Controleer je gebruikersnaam en wachtwoord.</string>
     <string name="settings_test_not_playlist">Het adres geeft geen bruikbare playlist terug.</string>
+    <string name="settings_section_backup">Reservekopie</string>
+    <string name="backup_body">Bewaar profielen, favorieten, kijkposities, herinneringen en instellingen in een bestand op je telefoon. Handig bij een nieuwe tv-box. De pincode gaat niet mee.</string>
+    <string name="backup_login_title">Inloggegevens meenemen</string>
+    <string name="backup_login_body">Zet je serveradres en wachtwoord leesbaar in het bestand. Bewaar het dan goed.</string>
+    <string name="backup_phone_title">Maken of terugzetten</string>
+    <string name="backup_offline">Geen netwerk gevonden. Verbind je tv met internet.</string>
+    <string name="backup_received">Reservekopie van %1$s ontvangen: %2$s, %3$s.</string>
+    <string name="backup_replaces">Terugzetten vervangt alle profielen, favorieten, kijkposities en instellingen op deze tv.</string>
+    <string name="backup_restore">Terugzetten</string>
+    <string name="backup_cancel">Niet terugzetten</string>
+    <string name="backup_restoring">Terugzetten…</string>
+    <string name="backup_restored">De reservekopie is teruggezet.</string>
+    <string name="backup_restored_no_source">De reservekopie is teruggezet. Vul bij Bron nog je inloggegevens in.</string>
+    <string name="backup_failed">Terugzetten is mislukt. Probeer het opnieuw.</string>
+    <plurals name="backup_profiles">
+        <item quantity="one">%d profiel</item>
+        <item quantity="other">%d profielen</item>
+    </plurals>
+    <plurals name="backup_favorites">
+        <item quantity="one">%d favoriet</item>
+        <item quantity="other">%d favorieten</item>
+    </plurals>
     <string name="phone_setup_title">Invullen met je telefoon</string>
     <string name="phone_setup_body">Scan met je camera. Je telefoon moet op hetzelfde wifi-netwerk zitten.</string>
     <string name="phone_setup_offline">Geen netwerk gevonden; vul de gegevens hier in.</string>

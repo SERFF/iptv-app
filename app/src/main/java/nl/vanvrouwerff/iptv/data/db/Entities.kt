@@ -3,6 +3,7 @@ package nl.vanvrouwerff.iptv.data.db
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
 @Entity(
     tableName = "channels",
@@ -37,6 +38,7 @@ data class CategoryEntity(
     val type: String,
 )
 
+@Serializable
 @Entity(
     tableName = "profiles",
     indices = [Index("sortIndex")],
@@ -56,6 +58,7 @@ data class ProfileEntity(
     @androidx.room.ColumnInfo(defaultValue = "") val allowedCategories: String = "",
 )
 
+@Serializable
 @Entity(
     tableName = "favorites",
     primaryKeys = ["profileId", "channelId"],
@@ -70,6 +73,7 @@ data class FavoriteEntity(
     val position: Long = addedAt,
 )
 
+@Serializable
 @Entity(
     tableName = "watch_progress",
     primaryKeys = ["profileId", "channelId"],
@@ -84,6 +88,7 @@ data class WatchProgressEntity(
 )
 
 /** Aspect ratio, audio and subtitles the viewer set for one channel, film or series. */
+@Serializable
 @Entity(tableName = "playback_choices", primaryKeys = ["profileId", "itemKey"])
 data class PlaybackChoiceEntity(
     val profileId: String,
@@ -100,6 +105,7 @@ data class PlaybackChoiceEntity(
  * so this table lets us reconstruct episode info for the "Continue watching" rail without
  * having to refetch `get_series_info` every time.
  */
+@Serializable
 @Entity(
     tableName = "watched_episodes",
     primaryKeys = ["profileId", "episodeId"],
@@ -179,6 +185,7 @@ data class TmdbPopularCacheEntity(
 )
 
 /** A programme this profile wants to be reminded of, one minute before it starts. */
+@Serializable
 @Entity(
     tableName = "reminders",
     primaryKeys = ["profileId", "channelId", "startMs"],

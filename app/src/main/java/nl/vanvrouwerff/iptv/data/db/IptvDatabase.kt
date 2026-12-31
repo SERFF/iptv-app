@@ -27,6 +27,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 abstract class IptvDatabase : RoomDatabase() {
     abstract fun channelDao(): ChannelDao
     abstract fun profileDao(): ProfileDao
+    abstract fun backupDao(): BackupDao
 
     companion object {
         @Volatile private var instance: IptvDatabase? = null

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import nl.vanvrouwerff.iptv.data.ContentType
+import nl.vanvrouwerff.iptv.data.backup.BackupKeeper
 import nl.vanvrouwerff.iptv.data.crash.CrashReports
 import nl.vanvrouwerff.iptv.data.db.IptvDatabase
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
@@ -67,6 +68,7 @@ class IptvApp : Application(), ImageLoaderFactory {
             },
         )
     }
+    val backups: BackupKeeper by lazy { BackupKeeper(settings, database.backupDao()) }
     val housekeeping: Housekeeping by lazy { Housekeeping(database.channelDao()) }
     val seriesRepository: SeriesRepository by lazy { SeriesRepository(database.channelDao()) }
     val nextUp: NextUp by lazy { NextUp(database.channelDao(), settings, seriesRepository) }

@@ -43,7 +43,8 @@ import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
 fun WelcomeScreen(loginLost: Boolean = false, onConfigure: () -> Unit) {
     // A form sent from the phone lands in Instellingen: go there so it can be tested/saved.
     val phoneSubmission by PhoneSetupServer.submission.collectAsState()
-    LaunchedEffect(phoneSubmission) { if (phoneSubmission != null) onConfigure() }
+    val uploadedBackup by PhoneSetupServer.uploaded.collectAsState()
+    LaunchedEffect(phoneSubmission, uploadedBackup) { if (phoneSubmission != null || uploadedBackup != null) onConfigure() }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         androidx.compose.runtime.withFrameNanos { }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import nl.vanvrouwerff.iptv.data.backup.BackupPreferences
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
@@ -148,6 +149,34 @@ class SettingsStore(private val context: Context, private val secrets: SecretBox
             prefs[key] = (listOf(channelId) + others).take(RECENT_CHANNELS_MAX).joinToString("\n")
         }
     }
+
+    /** The settings that belong in a backup: nothing about the source, the PIN or this device's state. */
+    suspend fun exportPreferences(): BackupPreferences {
+        val stored = context.dataStore.data.first().asMap().mapKeys { it.key.name }.filterKeys(::isBackedUp)
+        return BackupPreferences(
+            strings = stored.filterValues { it is String }.mapValues { it.value as String },
+            numbers = stored.filterValues { it is Int }.mapValues { it.value as Int },
+            switches = stored.filterValues { it is Boolean }.mapValues { it.value as Boolean },
+        )
+    }
+
+    /** Puts back [saved]; a file can only touch what [exportPreferences] would have written. */
+    suspend fun importPreferences(saved: BackupPreferences, activeProfile: String) {
+        context.dataStore.edit { prefs ->
+            prefs.asMap().keys.filter { isBackedUp(it.name) }.forEach { prefs.remove(it) }
+            saved.strings.forEach { (name, value) -> if (name in BACKED_UP_STRINGS || hasBackedUpPrefix(name)) prefs[stringPreferencesKey(name)] = value }
+            saved.numbers.forEach { (name, value) -> if (name in BACKED_UP_NUMBERS) prefs[intPreferencesKey(name)] = value }
+            saved.switches.forEach { (name, value) -> if (name in BACKED_UP_SWITCHES) prefs[booleanPreferencesKey(name)] = value }
+            prefs[ACTIVE_PROFILE_ID] = activeProfile
+            // The country filter may be another one now, so the whole list has to be fetched again.
+            prefs.remove(PLAYLIST_ETAG); prefs.remove(PLAYLIST_LAST_MODIFIED)
+        }
+    }
+
+    private fun isBackedUp(name: String) =
+        name in BACKED_UP_STRINGS || name in BACKED_UP_NUMBERS || name in BACKED_UP_SWITCHES || hasBackedUpPrefix(name)
+
+    private fun hasBackedUpPrefix(name: String) = BACKED_UP_PREFIXES.any(name::startsWith)
 
     /** Drop every per-profile key when a profile is deleted — no orphan prefs. */
     suspend fun wipeProfilePrefs(profileId: String) {
@@ -401,6 +430,12 @@ class SettingsStore(private val context: Context, private val secrets: SecretBox
         val SUBTITLE_LANGUAGE = stringPreferencesKey("subtitle_language")
         val AUTO_REFRESH_HOUR = intPreferencesKey("auto_refresh_hour")
         val CATEGORY_FILTER = stringPreferencesKey("category_filter")
+        // A name with the wrong kind of value would crash every reader, hence one list per kind.
+        val BACKED_UP_STRINGS = setOf(PLAYER_ASPECT, AUDIO_LANGUAGE, SUBTITLE_LANGUAGE, CATEGORY_FILTER).map { it.name }.toSet()
+        val BACKED_UP_NUMBERS = setOf(AUTO_REFRESH_HOUR.name)
+        val BACKED_UP_SWITCHES =
+            setOf(AUTO_REFRESH_ENABLED, START_ON_LAST_CHANNEL, TRAILERS_AUTOPLAY, HARDWARE_AV_SYNC, FRAME_RATE_MATCHING).map { it.name }.toSet()
+        val BACKED_UP_PREFIXES = listOf("last_watched_id::", "recent_channels::", "recent_searches::", "category_sort::")
         const val TYPE_M3U = "m3u"
         const val TYPE_XTREAM = "xtream"
         const val RECENT_SEARCHES_MAX = 6
