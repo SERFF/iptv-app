@@ -1,5 +1,6 @@
 package nl.vanvrouwerff.iptv.ui.theme
 
+import nl.vanvrouwerff.iptv.ui.components.WithPlainScrolling
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -83,6 +84,6 @@ private val M3Scheme = m3DarkColorScheme(
 @Composable
 fun IptvTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = Scheme, typography = TvTypography) {
-        M3MaterialTheme(colorScheme = M3Scheme, content = content)
+        M3MaterialTheme(colorScheme = M3Scheme) { WithPlainScrolling(content) }
     }
 }

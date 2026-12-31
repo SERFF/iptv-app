@@ -35,9 +35,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.tv.foundation.lazy.list.TvLazyColumn
-import androidx.tv.foundation.lazy.list.items
-import androidx.tv.foundation.lazy.list.itemsIndexed
+import nl.vanvrouwerff.iptv.ui.components.PivotColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -104,7 +104,7 @@ internal fun ManageFavoritesView(
         Spacer(Modifier.height(16.dp))
 
         Row(modifier = Modifier.fillMaxSize()) {
-            TvLazyColumn(
+            PivotColumn(
                 modifier = Modifier
                     .width(320.dp)
                     .fillMaxHeight()
@@ -162,8 +162,8 @@ internal fun ManageFavoritesView(
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                 } else {
-                    val orderListState = androidx.tv.foundation.lazy.list.rememberTvLazyListState()
-                    TvLazyColumn(
+                    val orderListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    PivotColumn(
                         state = orderListState,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -214,7 +214,7 @@ internal fun ManageFavoritesView(
                     )
                 }
             } else {
-                TvLazyColumn(
+                PivotColumn(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(top = 4.dp, bottom = 48.dp),

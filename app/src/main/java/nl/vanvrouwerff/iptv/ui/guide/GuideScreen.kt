@@ -47,11 +47,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.tv.foundation.PivotOffsets
-import androidx.tv.foundation.lazy.list.TvLazyColumn
-import androidx.tv.foundation.lazy.list.TvLazyRow
-import androidx.tv.foundation.lazy.list.itemsIndexed
-import androidx.tv.foundation.lazy.list.rememberTvLazyListState
+import nl.vanvrouwerff.iptv.ui.components.PivotColumn
+import nl.vanvrouwerff.iptv.ui.components.PivotRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -144,7 +143,7 @@ fun GuideScreen(
             }
             FocusedProgramme(focused, now, state.reminderKeys)
             Spacer(Modifier.height(8.dp))
-            TvLazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PivotRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(state.groups, key = { _, g -> g.title }) { i, g ->
                     TimeButton(DisplayNames.category(g.title), selected = i == state.groupIndex) { vm.selectGroup(i) }
                 }
@@ -178,8 +177,8 @@ fun GuideScreen(
                     }
                     // The focused row rests below two whole rows, so the top one is never cut in half.
                     val listHeight = gridHeight - RULER_HEIGHT - 6.dp
-                    TvLazyColumn(
-                        pivotOffsets = PivotOffsets(parentFraction = (ROW_HEIGHT + 4.dp) * 2 / listHeight, childFraction = 0f),
+                    PivotColumn(
+                        pivot = { (ROW_HEIGHT + 4.dp) * 2 / listHeight },
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         contentPadding = PaddingValues(bottom = 32.dp),
                     ) {
@@ -313,9 +312,9 @@ private fun DayRow(fromMs: Long, now: Long, onDay: (LocalDate) -> Unit, modifier
     val shown = GuideDays.dayOf(fromMs, zone)
     val days = remember(today) { GuideDays.around(today) }
     val index = days.indexOf(shown)
-    val listState = rememberTvLazyListState((index - 1).coerceAtLeast(0))
+    val listState = rememberLazyListState((index - 1).coerceAtLeast(0))
     LaunchedEffect(index) { if (index >= 0) listState.animateScrollToItem((index - 1).coerceAtLeast(0)) }
-    TvLazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = modifier) {
+    PivotRow(state = listState, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = modifier) {
         itemsIndexed(days, key = { _, day -> day.toEpochDay() }) { _, day ->
             TimeButton(dayLabel(day, today), selected = day == shown) { onDay(day) }
         }

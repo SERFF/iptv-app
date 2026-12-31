@@ -35,15 +35,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.tv.foundation.lazy.list.TvLazyColumn
-import androidx.tv.foundation.lazy.list.items
+import nl.vanvrouwerff.iptv.ui.components.PivotColumn
+import androidx.compose.foundation.lazy.items
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import nl.vanvrouwerff.iptv.R
 import androidx.compose.animation.slideInVertically
-import androidx.tv.foundation.PivotOffsets
 import nl.vanvrouwerff.iptv.ui.components.EnterTransition
 import nl.vanvrouwerff.iptv.ui.components.Motion
 import nl.vanvrouwerff.iptv.data.Channel
@@ -174,7 +173,7 @@ private fun NetflixLayout(
     val initialMemory = remember { focusMemoryFor(state.selectedType) }
     val railsListState = remember(state.selectedType) {
         val m = initialMemory?.takeIf { state.selectedType == initialType }
-        androidx.tv.foundation.lazy.list.TvLazyListState(m?.listIndex ?: 0, m?.listOffset ?: 0)
+        androidx.compose.foundation.lazy.LazyListState(m?.listIndex ?: 0, m?.listOffset ?: 0)
     }
     val focusController = remember(state.selectedType) {
         RailFocusController(
@@ -358,7 +357,13 @@ private fun NetflixLayout(
             contextTarget?.let { target ->
                 val close: () -> Unit = {
                     contextTarget = null
-                    focusController.refocus(target.id)
+                    // The menu keeps focus inside for as long as it is there.
+                    scope.launch {
+                        repeat(SEARCH_RETURN_FRAMES) {
+                            androidx.compose.runtime.withFrameNanos { }
+                            if (contextTarget == null && focusController.refocus(target.id)) return@launch
+                        }
+                    }
                 }
                 BackHandler(enabled = true, onBack = close)
                 CardContextMenu(
@@ -446,8 +451,8 @@ private fun KeyHintStrip(
 private fun RailsView(
     state: ChannelsUiState,
     nowPlaying: State<Map<String, NowPlaying>>,
-    railsListState: androidx.tv.foundation.lazy.list.TvLazyListState =
-        androidx.tv.foundation.lazy.list.rememberTvLazyListState(),
+    railsListState: androidx.compose.foundation.lazy.LazyListState =
+        androidx.compose.foundation.lazy.rememberLazyListState(),
     focusController: RailFocusController? = null,
     hoverChannel: Channel? = null,
     searchVisible: Boolean = false,
@@ -534,10 +539,10 @@ private fun RailsView(
                 LaunchedEffect(heroHasFocus) {
                     if (heroHasFocus) runCatching { railsListState.animateScrollToItem(0) }
                 }
-                TvLazyColumn(
+                PivotColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = railsListState,
-                pivotOffsets = PivotOffsets(parentFraction = if (heroHasFocus) 0.95f else RAIL_PIVOT),
+                pivot = { if (heroHasFocus) 0.95f else RAIL_PIVOT },
                 contentPadding = PaddingValues(top = 2.dp, bottom = 64.dp),
                 verticalArrangement = Arrangement.spacedBy(28.dp),
             ) {

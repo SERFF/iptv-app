@@ -89,18 +89,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Workaround for androidx.tv.foundation:1.0.0-alpha10 focus-search crash.
-     *
-     * Clicking an EpisodeRow fires startActivity() for PlayerActivity synchronously on the
-     * main thread. That begins tearing down Compose nodes in the TvLazyColumn while the
-     * D-pad DPAD_CENTER event is still dispatching. The focus traversal code then calls
-     * `focusRect()` on a node whose LayoutCoordinates are already detached, throwing
-     * `IllegalStateException: LayoutCoordinate operations are only valid when isAttached is true`
-     * — which kills the process before the transition completes.
-     *
-     * Swallowing the exception here lets the activity transition finish cleanly; the user
-     * sees PlayerActivity as intended. The proper fix is upgrading `tv-foundation` (the bug
-     * is addressed in later alphas), but that needs a Compose BOM bump and broader testing.
+     * Opening the player from a list starts tearing this screen down while the key press is still
+     * being handled. Compose has thrown `LayoutCoordinate operations are only valid when isAttached
+     * is true` at that moment; the press has done its work by then, so it must not end the app.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = try {
         super.dispatchKeyEvent(event)

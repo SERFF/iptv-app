@@ -59,8 +59,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
-import androidx.tv.foundation.lazy.list.TvLazyColumn
-import androidx.tv.foundation.lazy.list.items
+import nl.vanvrouwerff.iptv.ui.components.PivotColumn
+import androidx.compose.foundation.lazy.items
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -837,7 +837,7 @@ private fun TracksOverlay(
         }
     }
     // One scrolling list: separate fixed-height lists pushed the delay slider off a 540dp screen.
-    TvLazyColumn(
+    PivotColumn(
         modifier = Modifier
             .width(400.dp)
             .fillMaxHeight()

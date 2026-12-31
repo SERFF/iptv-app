@@ -44,9 +44,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.tv.foundation.lazy.list.TvLazyColumn
-import androidx.tv.foundation.lazy.list.TvLazyRow
-import androidx.tv.foundation.lazy.list.items
+import nl.vanvrouwerff.iptv.ui.components.PivotColumn
+import nl.vanvrouwerff.iptv.ui.components.PivotRow
+import androidx.compose.foundation.lazy.items
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -136,7 +136,7 @@ fun ProfilesScreen(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                     )
                 } else if (editing != null) {
-                    // Edit mode takes over the body: hiding the TvLazyColumn avoids the
+                    // Edit mode takes over the body: hiding the PivotColumn avoids the
                     // focus tug-of-war where the lazy column kept D-pad focus trapped on
                     // the "Add profile" / "Rename" button that opened the panel, so the
                     // user could never reach Save.
@@ -168,7 +168,7 @@ fun ProfilesScreen(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                     )
                 } else {
-                    TvLazyColumn(
+                    PivotColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         contentPadding = PaddingValues(vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -364,7 +364,7 @@ private fun EditingPanel(
     val categoriesFocus = remember { FocusRequester() }
     val hasColors = AvatarArt.drawable(editing.avatarEmoji) == null
     val downToKids = Modifier
-        .focusProperties { exit = { if (it == FocusDirection.Down) kidsFocus else FocusRequester.Default } }
+        .focusProperties { onExit = { if (requestedFocusDirection == FocusDirection.Down) kidsFocus.requestFocus() } }
         .focusGroup()
     val aboveButtons = if (editing.isKids) categoriesFocus else kidsFocus
     LaunchedEffect(editing.id ?: "__new__") {
@@ -400,7 +400,7 @@ private fun EditingPanel(
             style = MaterialTheme.typography.labelMedium,
             color = IptvPalette.TextSecondary,
         )
-        TvLazyRow(
+        PivotRow(
             modifier = if (hasColors) Modifier else downToKids,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
@@ -420,7 +420,7 @@ private fun EditingPanel(
                 style = MaterialTheme.typography.labelMedium,
                 color = IptvPalette.TextSecondary,
             )
-            TvLazyRow(modifier = downToKids, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PivotRow(modifier = downToKids, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(ProfileColorChoices, key = { it }) { argb ->
                     ColorSwatch(
                         argb = argb,
@@ -514,8 +514,8 @@ private fun CategoryPickPanel(
             )
             AppButton(text = stringResource(R.string.profiles_categories_done), onClick = onDone)
         }
-        val listState = remember(type) { androidx.tv.foundation.lazy.list.TvLazyListState() }
-        TvLazyColumn(
+        val listState = remember(type) { androidx.compose.foundation.lazy.LazyListState() }
+        PivotColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f),
             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),

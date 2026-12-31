@@ -31,10 +31,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.foundation.PivotOffsets
-import androidx.tv.foundation.lazy.list.TvLazyColumn
-import androidx.tv.foundation.lazy.list.rememberTvLazyListState
-import androidx.tv.foundation.lazy.list.TvLazyListScope
+import nl.vanvrouwerff.iptv.ui.components.DEFAULT_PIVOT
+import nl.vanvrouwerff.iptv.ui.components.PivotColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -59,7 +59,7 @@ fun DetailScaffold(
     meta: String?,
     headerExtra: @Composable ColumnScope.() -> Unit = {},
     actions: @Composable RowScope.() -> Unit,
-    sections: TvLazyListScope.() -> Unit,
+    sections: LazyListScope.() -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize().background(IptvPalette.BackgroundDeep)) {
         if (backdropUrl != null) {
@@ -100,14 +100,14 @@ fun DetailScaffold(
 
         // The buttons sit at the bottom of the header; while they have focus the list stays at
         // the top, so the picture and title are not scrolled away.
-        val listState = rememberTvLazyListState()
+        val listState = rememberLazyListState()
         var headerHasFocus by remember { mutableStateOf(true) }
         LaunchedEffect(headerHasFocus) {
             if (headerHasFocus) runCatching { listState.animateScrollToItem(0) }
         }
-        TvLazyColumn(
+        PivotColumn(
             state = listState,
-            pivotOffsets = PivotOffsets(parentFraction = if (headerHasFocus) 0.95f else 0.3f),
+            pivot = { if (headerHasFocus) 0.95f else DEFAULT_PIVOT },
             modifier = Modifier.fillMaxSize(),
         ) {
             item(key = "__header__") {
@@ -176,7 +176,7 @@ fun DetailScaffold(
 }
 
 /** One titled block below the header ("Verhaal", "Cast", "Vergelijkbaar", …). */
-fun TvLazyListScope.detailSection(
+fun LazyListScope.detailSection(
     key: String,
     title: String,
     /** For rows that scroll sideways: they run to the screen edge and bring their own padding. */

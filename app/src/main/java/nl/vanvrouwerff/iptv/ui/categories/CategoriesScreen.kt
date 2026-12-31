@@ -49,12 +49,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.tv.foundation.lazy.grid.TvGridCells
-import androidx.tv.foundation.lazy.grid.TvLazyGridState
-import androidx.tv.foundation.lazy.grid.TvLazyVerticalGrid
-import androidx.tv.foundation.lazy.grid.items
-import androidx.tv.foundation.lazy.list.TvLazyColumn
-import androidx.tv.foundation.lazy.list.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import nl.vanvrouwerff.iptv.ui.components.PivotGrid
+import androidx.compose.foundation.lazy.grid.items
+import nl.vanvrouwerff.iptv.ui.components.PivotColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import nl.vanvrouwerff.iptv.R
@@ -161,9 +161,9 @@ fun CategoriesScreen(
         Row(modifier = Modifier.fillMaxSize()) {
             val selectedIndex = state.categories.indexOf(state.selected).coerceAtLeast(0)
             val listState = remember(state.categories.isNotEmpty()) {
-                androidx.tv.foundation.lazy.list.TvLazyListState(selectedIndex, 0)
+                androidx.compose.foundation.lazy.LazyListState(selectedIndex, 0)
             }
-            TvLazyColumn(
+            PivotColumn(
                 state = listState,
                 modifier = Modifier
                     .width(300.dp)
@@ -199,10 +199,10 @@ fun CategoriesScreen(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             } else {
-                val gridState = remember(state.itemsCategory, state.sort) { TvLazyGridState() }
-                TvLazyVerticalGrid(
+                val gridState = remember(state.itemsCategory, state.sort) { LazyGridState() }
+                PivotGrid(
                     state = gridState,
-                    columns = if (type == ContentType.TV) TvGridCells.Adaptive(164.dp) else TvGridCells.Adaptive(120.dp),
+                    columns = if (type == ContentType.TV) GridCells.Adaptive(164.dp) else GridCells.Adaptive(120.dp),
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     contentPadding = PaddingValues(top = 12.dp, bottom = 48.dp, start = 12.dp, end = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),

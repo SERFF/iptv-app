@@ -43,9 +43,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.foundation.lazy.list.TvLazyColumn
-import androidx.tv.foundation.lazy.list.TvLazyRow
-import androidx.tv.foundation.lazy.list.items
+import nl.vanvrouwerff.iptv.ui.components.PivotColumn
+import nl.vanvrouwerff.iptv.ui.components.PivotRow
+import androidx.compose.foundation.lazy.items
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -166,7 +166,7 @@ internal fun RecentSearchChips(
                 letterSpacing = 1.sp,
             ),
         )
-        TvLazyRow(
+        PivotRow(
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -243,7 +243,7 @@ internal fun SearchResultsView(
             .filter { it.second.isNotEmpty() }
     }
 
-    TvLazyColumn(
+    PivotColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),

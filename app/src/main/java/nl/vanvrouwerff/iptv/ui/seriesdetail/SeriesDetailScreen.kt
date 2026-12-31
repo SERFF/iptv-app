@@ -4,7 +4,7 @@ import nl.vanvrouwerff.iptv.data.Durations
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.tv.foundation.lazy.list.rememberTvLazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.focusGroup
@@ -46,9 +46,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.tv.foundation.lazy.list.TvLazyColumn
-import androidx.tv.foundation.lazy.list.TvLazyRow
-import androidx.tv.foundation.lazy.list.items
+import nl.vanvrouwerff.iptv.ui.components.PivotColumn
+import nl.vanvrouwerff.iptv.ui.components.PivotRow
+import androidx.compose.foundation.lazy.items
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -324,7 +324,7 @@ private fun EpisodesBlock(
     }
     val activeSeason: SeriesSeason = season
     val episodeListState = remember(activeSeason.number) {
-        androidx.tv.foundation.lazy.list.TvLazyListState()
+        androidx.compose.foundation.lazy.LazyListState()
     }
     val nextUpIndex = state.nextUp
         ?.takeIf { it.season.number == activeSeason.number }
@@ -336,7 +336,7 @@ private fun EpisodesBlock(
     }
     // Fixed-height inner list: nested inside the page's lazy column, and tall enough to
     // show several episodes at once on a 540dp screen.
-    TvLazyColumn(
+    PivotColumn(
         state = episodeListState,
         modifier = Modifier.fillMaxWidth().height(EPISODE_LIST_HEIGHT),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -368,14 +368,14 @@ private fun SeasonRow(
 ) {
     if (seasons.isEmpty()) return
     val selectedFocus = remember { FocusRequester() }
-    TvLazyRow(
-        state = rememberTvLazyListState(seasons.indexOfFirst { it.number == selected }.coerceAtLeast(0)),
+    PivotRow(
+        state = rememberLazyListState(seasons.indexOfFirst { it.number == selected }.coerceAtLeast(0)),
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         // Coming from above or below, start at the season on screen.
         modifier = Modifier
             .offset(x = (-6).dp)
-            .focusProperties { enter = { selectedFocus } }
+            .focusProperties { onEnter = { selectedFocus.requestFocus() } }
             .focusGroup(),
     ) {
         items(seasons, key = { it.number }) { season ->

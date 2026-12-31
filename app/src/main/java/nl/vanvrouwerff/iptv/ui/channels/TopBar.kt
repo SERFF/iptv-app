@@ -91,7 +91,7 @@ internal fun TopBar(
             // Nothing above this bar; without this ▲ wanders sideways to a slightly taller button.
             .onPreviewKeyEvent { it.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP }
             .focusProperties {
-                enter = { if (it == FocusDirection.Up) selectedTabFocusRequester else FocusRequester.Default }
+                onEnter = { if (requestedFocusDirection == FocusDirection.Up) selectedTabFocusRequester.requestFocus() }
             }
             .focusGroup(),
         verticalAlignment = Alignment.CenterVertically,

@@ -87,10 +87,7 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
-        optIn.addAll(
-            "androidx.tv.material3.ExperimentalTvMaterial3Api",
-            "androidx.tv.foundation.ExperimentalTvFoundationApi",
-        )
+        optIn.add("androidx.tv.material3.ExperimentalTvMaterial3Api")
     }
 }
 
@@ -114,7 +111,6 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
 
-    implementation(libs.tv.foundation)
     implementation(libs.tv.material)
 
     implementation(libs.media3.exoplayer)

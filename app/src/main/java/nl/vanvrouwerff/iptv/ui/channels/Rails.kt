@@ -24,9 +24,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.tv.foundation.lazy.list.TvLazyRow
-import androidx.tv.foundation.lazy.list.items
-import androidx.tv.foundation.lazy.list.itemsIndexed
+import nl.vanvrouwerff.iptv.ui.components.PivotRow
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -71,7 +72,7 @@ internal fun RailRow(
         onPlay(channel)
     }
     val rowState = remember(rail.title) {
-        androidx.tv.foundation.lazy.list.TvLazyListState(focusController?.restoreIndexFor(rail.title) ?: 0, 0)
+        LazyListState(focusController?.restoreIndexFor(rail.title) ?: 0, 0)
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -88,7 +89,7 @@ internal fun RailRow(
         }
         if (isTopTen) {
             val topTen = remember(rail.channels) { rail.channels.take(10) }
-            TvLazyRow(
+            PivotRow(
                 state = rowState,
                 // Top-10 cards are noticeably wider because of the left-side numeral, so
                 // a touch more outer padding keeps the first rank from getting clipped.
@@ -110,7 +111,7 @@ internal fun RailRow(
                 }
             }
         } else {
-            TvLazyRow(
+            PivotRow(
                 state = rowState,
                 contentPadding = PaddingValues(horizontal = 48.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -167,15 +168,20 @@ internal fun RailRow(
 class RailFocusController(
     private val type: ContentType,
     initial: RailFocusMemory?,
-    private val listState: androidx.tv.foundation.lazy.list.TvLazyListState,
+    private val listState: LazyListState,
     private val onRemember: (ContentType, RailFocusMemory?) -> Unit,
 ) {
     private var pending by mutableStateOf(initial)
+    private var initialFocusClaimed = false
 
     fun hasPendingRestore(): Boolean = pending != null
     fun restoreIdFor(railKey: String): String? = pending?.takeIf { it.railKey == railKey }?.itemId
     fun restoreIndexFor(railKey: String): Int = pending?.takeIf { it.railKey == railKey }?.itemIndex ?: 0
-    fun restored() { pending = null }
+    fun restored() {
+        pending = null
+        // The hero may only be built after this, and would take the focus away again.
+        initialFocusClaimed = true
+    }
     fun abandonRestore() { pending = null }
 
     var focusedCard: Channel? = null
@@ -187,14 +193,22 @@ class RailFocusController(
         if (requesters[itemId] === requester) requesters.remove(itemId)
     }
     fun refocus(itemId: String): Boolean =
-        requesters[itemId]?.let { runCatching { it.requestFocus() }.isSuccess } ?: false
+        requesters[itemId]?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false
 
     /** Set once the viewer opens something: focus shuffling during teardown must not erase the spot. */
     private var frozen = false
 
-    fun freeze() { frozen = true }
+    fun freeze() {
+        // The spot was noted when the card got focus, while the list was still moving there.
+        val left = lastFocus
+        if (!frozen && left != null && focusedCard?.id == left.itemId) onRemember(type, left.at(listState))
+        frozen = true
+    }
 
-    private var initialFocusClaimed = false
+    private var lastFocus: RailFocusMemory? = null
+
+    private fun RailFocusMemory.at(list: LazyListState) =
+        copy(listIndex = list.firstVisibleItemIndex, listOffset = list.firstVisibleItemScrollOffset)
 
     /** True once: the first caller may place the initial focus. */
     fun claimInitialFocus(): Boolean = !initialFocusClaimed.also { initialFocusClaimed = true }
@@ -206,16 +220,15 @@ class RailFocusController(
     fun onCardFocused(railKey: String, channel: Channel, itemIndex: Int) {
         focusedCard = channel
         if (frozen) return
-        onRemember(
-            type,
-            RailFocusMemory(
-                railKey = railKey,
-                itemId = channel.id,
-                itemIndex = itemIndex,
-                listIndex = listState.firstVisibleItemIndex,
-                listOffset = listState.firstVisibleItemScrollOffset,
-            ),
-        )
+        val memory = RailFocusMemory(
+            railKey = railKey,
+            itemId = channel.id,
+            itemIndex = itemIndex,
+            listIndex = 0,
+            listOffset = 0,
+        ).at(listState)
+        lastFocus = memory
+        onRemember(type, memory)
     }
 
     fun onHeroFocused() {
@@ -239,7 +252,7 @@ private fun cardRequesterFor(
     if (restoreId != null && channel.id == restoreId) {
         LaunchedEffect(Unit) {
             androidx.compose.runtime.withFrameNanos { }
-            if (runCatching { requester.requestFocus() }.isSuccess) controller.restored()
+            if (runCatching { requester.requestFocus() }.getOrDefault(false)) controller.restored()
         }
     }
     return requester

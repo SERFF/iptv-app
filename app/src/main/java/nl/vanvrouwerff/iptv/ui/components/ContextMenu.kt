@@ -71,7 +71,7 @@ fun ContextMenu(
     EnterTransition(modifier = modifier, offsetY = 24.dp) {
         Column(
             modifier = Modifier
-                .focusProperties { exit = { FocusRequester.Cancel } }
+                .focusProperties { onExit = { cancelFocusChange() } }
                 .focusGroup()
                 .width(420.dp)
                 .clip(RoundedCornerShape(18.dp))
