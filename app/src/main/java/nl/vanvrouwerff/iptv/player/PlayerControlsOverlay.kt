@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +74,8 @@ data class ControlsUi(
     val isFavorite: Boolean = false,
     /** Channel, programme and what follows; live TV only. */
     val live: BannerInfo? = null,
+    /** Where a held seek key is heading; null when nobody is seeking. */
+    val seekTargetMs: Long? = null,
     /** Bumped by the activity to pull focus back to the timebar (e.g. after a seek key). */
     val focusToken: Int,
 )
@@ -102,10 +105,12 @@ fun PlayerControlsOverlay(
     var bufferedMs by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
     var speed by remember { mutableFloatStateOf(1f) }
+    val seekTarget by rememberUpdatedState(ui.seekTargetMs)
+    LaunchedEffect(ui.seekTargetMs) { ui.seekTargetMs?.let { positionMs = it } }
     LaunchedEffect(Unit) {
         while (true) {
             playerProvider()?.let { p ->
-                positionMs = p.currentPosition.coerceAtLeast(0L)
+                positionMs = seekTarget ?: p.currentPosition.coerceAtLeast(0L)
                 durationMs = p.duration.takeIf { it > 0 } ?: 0L
                 bufferedMs = p.bufferedPosition.coerceAtLeast(0L)
                 // Intent, not state: the button must not flip to "Afspelen" while buffering.

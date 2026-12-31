@@ -97,6 +97,7 @@ fun PlayerScreen(
     aspectMode: AspectMode,
     banner: BannerInfo?,
     numericInput: String,
+    unknownNumber: Int? = null,
     buffering: Boolean,
     reconnecting: Boolean,
     errorState: ErrorState?,
@@ -150,7 +151,10 @@ fun PlayerScreen(
     val shownChannelList = rememberLastNonNull(channelList)
     val shownError = rememberLastNonNull(errorState)
     val shownNextEpisode = rememberLastNonNull(nextEpisode)
-    val shownNumber = rememberLastNonNull(numericInput.ifEmpty { null })
+    val shownNumber = rememberLastNonNull(numericInput.ifEmpty { unknownNumber?.toString() })
+    val shownNumberUnknown = rememberLastNonNull(
+        if (numericInput.isNotEmpty()) false else unknownNumber?.let { true },
+    )
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -235,7 +239,7 @@ fun PlayerScreen(
         // no clock; at live-TV "is my show ending soon?" it's genuinely useful.
         val clockVisible =
             (controllerVisible || banner != null) &&
-                numericInput.isEmpty() &&
+                numericInput.isEmpty() && unknownNumber == null &&
                 !statsOverlayVisible &&
                 !tracksOverlayVisible
         AnimatedVisibility(
@@ -245,16 +249,6 @@ fun PlayerScreen(
             modifier = Modifier.align(Alignment.TopEnd),
         ) {
             ClockOverlay()
-        }
-
-        // Numeric channel input OSD — centred top-right.
-        AnimatedVisibility(
-            visible = numericInput.isNotEmpty(),
-            enter = fadeIn(tween(120)),
-            exit = fadeOut(tween(180)),
-            modifier = Modifier.align(Alignment.TopEnd),
-        ) {
-            NumericOsd(shownNumber.orEmpty())
         }
 
         // Stats overlay — top-right under the numeric OSD when visible.
@@ -379,6 +373,16 @@ fun PlayerScreen(
                     onExit = onExitOnError,
                 )
             }
+        }
+
+        // Numeric channel input OSD, top-right. After the error screen, so it shows on top of it.
+        AnimatedVisibility(
+            visible = numericInput.isNotEmpty() || unknownNumber != null,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.TopEnd),
+        ) {
+            NumericOsd(shownNumber.orEmpty(), unknown = shownNumberUnknown == true)
         }
 
         // "Volgende aflevering" countdown overlay — bottom-right when the current series
@@ -718,7 +722,7 @@ private fun ClockOverlay() {
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun NumericOsd(input: String) {
+private fun NumericOsd(input: String, unknown: Boolean) {
     Column(
         modifier = Modifier
             .padding(horizontal = 48.dp, vertical = 32.dp)
@@ -736,7 +740,7 @@ private fun NumericOsd(input: String) {
             ),
         )
         Text(
-            text = stringResource(R.string.player_ch_input_hint),
+            text = stringResource(if (unknown) R.string.player_ch_unknown else R.string.player_ch_input_hint),
             style = MaterialTheme.typography.labelSmall.copy(color = IptvPalette.TextTertiary),
         )
     }

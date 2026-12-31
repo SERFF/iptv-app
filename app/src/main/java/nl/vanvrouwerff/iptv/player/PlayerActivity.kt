@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioCapabilities
@@ -113,6 +114,15 @@ class PlayerActivity : ComponentActivity() {
     private var stableJob: Job? = null
     private var bannerChannelNumber by mutableStateOf<Int?>(null)
     private var numericInput by mutableStateOf("")
+    /** A number that was typed but that no channel has; shown briefly. */
+    private var unknownNumber by mutableStateOf<Int?>(null)
+    private var unknownNumberJob: Job? = null
+    /** Channel the viewer is passing while zapping; it only starts once they pause. */
+    private var pendingZap: Int? = null
+    private var zapJob: Job? = null
+    private val seek = SeekGesture()
+    private var seekJob: Job? = null
+    private var startJob: Job? = null
     private var errorOverlay by mutableStateOf<ErrorState?>(null)
     private var tracksOverlayVisible by mutableStateOf(false)
     private var controlsVisible by mutableStateOf(false)
@@ -214,6 +224,7 @@ class PlayerActivity : ComponentActivity() {
                             )
                         },
                         numericInput = numericInput,
+                        unknownNumber = unknownNumber,
                         buffering = buffering && errorOverlay == null,
                         reconnecting = reconnecting,
                         errorState = errorOverlay,
@@ -283,7 +294,7 @@ class PlayerActivity : ComponentActivity() {
                         },
                         onSkipError = {
                             errorOverlay = null
-                            channelStep(+1)
+                            channelStep(+1, settle = false)
                         },
                         onExitOnError = {
                             errorOverlay = null
@@ -408,13 +419,18 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun startPlayback() {
-        val resume = pendingResumeMs
-        pendingResumeMs = 0L
-        initPlayer(resume)
-        channels.getOrNull(currentIndex)?.let(::showBanner)
+        channels.getOrNull(currentIndex)?.let { showBanner(it) }
+        startJob?.cancel()
+        startJob = lifecycleScope.launch {
+            // Before prepare(): applied later they'd switch track or tunneling on a running stream.
+            val preferences = loadPlayerPreferences()
+            val resume = pendingResumeMs
+            pendingResumeMs = 0L
+            initPlayer(resume, preferences)
+        }
     }
 
-    private fun initPlayer(initialResumeMs: Long) {
+    private fun initPlayer(initialResumeMs: Long, preferences: PlayerPreferences) {
         logAudioCapabilities()
         // Route audio through the media stream, enable decoder fallback (many IPTV
         // streams carry AC-3/E-AC-3 audio that the primary MediaCodec on the Formuler
@@ -443,6 +459,16 @@ class PlayerActivity : ComponentActivity() {
         val p = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                        DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                        BUFFER_FOR_PLAYBACK_MS,
+                        BUFFER_AFTER_REBUFFER_MS,
+                    )
+                    .build(),
+            )
             .build()
         // Both `setExceedAudioConstraintsIfNecessary` and
         // `setExceedRendererCapabilitiesIfNecessary` live on DefaultTrackSelector.Parameters,
@@ -451,7 +477,7 @@ class PlayerActivity : ComponentActivity() {
         // failure mode (Formuler decoder reporting "unsupported" for AC-3/DTS), so we leave
         // the selector at defaults rather than switching to DefaultTrackSelector.
         p.volume = 1f
-        applyPlayerPreferences(p)
+        applyPlayerPreferences(p, preferences)
         p.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
             frameRateProbe.add(presentationTimeUs)?.let { fps ->
                 runOnUiThread {
@@ -676,6 +702,8 @@ class PlayerActivity : ComponentActivity() {
     private fun playChannel(index: Int, resumeMs: Long = 0L) {
         val channel = channels.getOrNull(index) ?: return
         val url = channel.streamUrl ?: return
+        cancelZap()
+        cancelSeek()
         saveCurrentProgress()
         playingChannel?.let { if (it.id != channel.id && !Catchup.isCatchupId(it.id)) previousChannel = it }
         playingChannel = channel
@@ -704,7 +732,8 @@ class PlayerActivity : ComponentActivity() {
         frameRateJob?.cancel()
         loadLiveProgramme(channel)
         rememberRecent(channel)
-        val p = player ?: return
+        // Still starting: the player picks up this item, from this position, when it is ready.
+        val p = player ?: run { pendingResumeMs = resumeMs; return }
         p.setPlaybackSpeed(if (channel.type == ContentType.TV) 1f else speed)
         applyTsFlags(channel)
         watchForPicture(channel)
@@ -824,7 +853,7 @@ class PlayerActivity : ComponentActivity() {
         liveReturn = null
         channels = list
         playChannel(index)
-        channels.getOrNull(index)?.let(::showBanner)
+        channels.getOrNull(index)?.let { showBanner(it) }
     }
 
     private fun retryCurrent() {
@@ -995,16 +1024,42 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun channelStep(delta: Int) {
-        if (channels.isEmpty()) return
-        val wraps = channels.getOrNull(currentIndex)?.type == ContentType.TV
-        val next = if (wraps) {
-            ((currentIndex + delta) % channels.size + channels.size) % channels.size
+    /**
+     * To the next or previous item. While zapping live TV the banner follows every press, but the
+     * stream waits until the viewer pauses ([settle]): starting each one they pass is slow and
+     * can hit the provider's connection limit.
+     */
+    private fun channelStep(delta: Int, settle: Boolean = true) {
+        val isLive = channels.getOrNull(currentIndex)?.type == ContentType.TV
+        val next = stepIndex(pendingZap ?: currentIndex, delta, channels.size, wraps = isLive) ?: return
+        if (isLive && settle) {
+            pendingZap = next
+            zapJob?.cancel()
+            zapJob = lifecycleScope.launch {
+                delay(ZAP_SETTLE_MS)
+                commitZap()
+            }
         } else {
-            (currentIndex + delta).takeIf { it in channels.indices } ?: return
+            playChannel(next)
         }
-        playChannel(next)
-        showBanner(channels[next])
+        showBanner(channels[next], next)
+    }
+
+    private fun commitZap() {
+        val index = pendingZap ?: return
+        // Passing by and ending where they were: that channel is still playing.
+        if (channels.getOrNull(index)?.id == playingChannel?.id && errorOverlay == null) {
+            cancelZap()
+            currentIndex = index
+        } else {
+            playChannel(index)
+        }
+    }
+
+    private fun cancelZap() {
+        pendingZap = null
+        zapJob?.cancel()
+        zapJob = null
     }
 
     private fun zapToChannelId(id: String) {
@@ -1044,23 +1099,41 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun jumpToChannelNumber(n: Int) {
+        val indexJob = liveIndexJob
+        if (indexJob?.isActive == true) {
+            // The numbering is still being built; until then a number means something else.
+            lifecycleScope.launch {
+                indexJob.join()
+                jumpToChannelNumber(n)
+            }
+            return
+        }
         // Live TV has a fixed numbering independent of the rail the user started from:
         // switch the zap list to it so ▲▼ continue from the chosen number.
         if (numberedChannels.isNotEmpty() && channels.getOrNull(currentIndex)?.type == ContentType.TV) {
-            if (n < 1 || n > numberedChannels.size) return
-            val target = numberedChannels[n - 1]
+            val index = indexOfNumber(n, numberedChannels.size) ?: return showUnknownNumber(n)
+            val target = numberedChannels[index]
             if (channels !== numberedChannels) {
                 val currentId = channels.getOrNull(currentIndex)?.id
                 channels = numberedChannels
                 currentIndex = numberedChannels.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
             }
-            playChannel(n - 1)
+            playChannel(index)
             showBanner(target)
             return
         }
-        if (n < 1 || n > channels.size) return
-        playChannel(n - 1)
-        showBanner(channels[n - 1])
+        val index = indexOfNumber(n, channels.size) ?: return showUnknownNumber(n)
+        playChannel(index)
+        showBanner(channels[index])
+    }
+
+    private fun showUnknownNumber(n: Int) {
+        unknownNumber = n
+        unknownNumberJob?.cancel()
+        unknownNumberJob = lifecycleScope.launch {
+            delay(UNKNOWN_NUMBER_MS)
+            unknownNumber = null
+        }
     }
 
     /**
@@ -1087,9 +1160,7 @@ class PlayerActivity : ComponentActivity() {
             numberedChannels = built.first
             numberById = built.second
             channelGroups = built.third
-            channels.getOrNull(currentIndex)?.let { current ->
-                if (bannerChannel?.id == current.id) bannerChannelNumber = numberById[current.id]
-            }
+            bannerChannel?.let { shown -> bannerChannelNumber = numberById[shown.id] ?: bannerChannelNumber }
             if (openListWhenReady) {
                 openListWhenReady = false
                 openChannelList()
@@ -1154,9 +1225,9 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Show the info banner for `ch` and auto-hide after BANNER_MS. */
-    private fun showBanner(ch: Channel) {
+    private fun showBanner(ch: Channel, index: Int = currentIndex) {
         bannerChannel = ch
-        bannerChannelNumber = numberById[ch.id] ?: (currentIndex + 1)
+        bannerChannelNumber = numberById[ch.id] ?: (index + 1)
         // Start empty so the banner pops immediately; the EPG lookup populates async and
         // the UI updates in-place. A single Room hit per zap is negligible next to the
         // player prepare() cost and gives the user a real "Nu:" line instead of stale.
@@ -1186,6 +1257,7 @@ class PlayerActivity : ComponentActivity() {
         // Don't let the user compose absurdly long numbers — 4 digits is plenty for an
         // IPTV playlist (even 5000 zenders fits in 4).
         if (current.length >= 4) return
+        unknownNumber = null
         numericInput = current + digit
         numericJob?.cancel()
         numericJob = lifecycleScope.launch {
@@ -1226,28 +1298,41 @@ class PlayerActivity : ComponentActivity() {
         p.trackSelectionParameters = builder.build()
     }
 
-    /** Default aspect ratio and preferred audio/subtitle languages from Instellingen. */
-    private fun applyPlayerPreferences(p: ExoPlayer) {
+    private class PlayerPreferences(
+        val aspect: String,
+        val audioLanguage: String,
+        val subtitleLanguage: String,
+        val tunneling: Boolean,
+        val frameRateMatching: Boolean,
+    )
+
+    private suspend fun loadPlayerPreferences(): PlayerPreferences {
         val settings = IptvApp.get().settings
-        lifecycleScope.launch {
-            val aspect = settings.playerAspect.first()
-            val audio = settings.preferredAudioLanguage.first()
-            val subtitles = settings.preferredSubtitleLanguage.first()
-            tunneling = settings.hardwareAvSync.first()
-            frameRateMatching = settings.frameRateMatching.first()
-            aspectMode = runCatching { AspectMode.valueOf(aspect) }.getOrDefault(AspectMode.FIT)
-            val builder = p.trackSelectionParameters.buildUpon()
-            if (audio.isNotBlank()) builder.setPreferredAudioLanguage(audio)
-            when (subtitles) {
-                "" -> Unit
-                "off" -> builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                else -> builder
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .setPreferredTextLanguage(subtitles)
-            }
-            (builder as? DefaultTrackSelector.Parameters.Builder)?.setTunnelingEnabled(tunneling && speed == 1f)
-            if (player === p) p.trackSelectionParameters = builder.build()
+        return PlayerPreferences(
+            aspect = settings.playerAspect.first(),
+            audioLanguage = settings.preferredAudioLanguage.first(),
+            subtitleLanguage = settings.preferredSubtitleLanguage.first(),
+            tunneling = settings.hardwareAvSync.first(),
+            frameRateMatching = settings.frameRateMatching.first(),
+        )
+    }
+
+    /** Default aspect ratio and preferred audio/subtitle languages from Instellingen. */
+    private fun applyPlayerPreferences(p: ExoPlayer, preferences: PlayerPreferences) {
+        tunneling = preferences.tunneling
+        frameRateMatching = preferences.frameRateMatching
+        aspectMode = runCatching { AspectMode.valueOf(preferences.aspect) }.getOrDefault(AspectMode.FIT)
+        val builder = p.trackSelectionParameters.buildUpon()
+        if (preferences.audioLanguage.isNotBlank()) builder.setPreferredAudioLanguage(preferences.audioLanguage)
+        when (val subtitles = preferences.subtitleLanguage) {
+            "" -> Unit
+            "off" -> builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            else -> builder
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setPreferredTextLanguage(subtitles)
         }
+        (builder as? DefaultTrackSelector.Parameters.Builder)?.setTunnelingEnabled(tunneling && speed == 1f)
+        p.trackSelectionParameters = builder.build()
     }
 
     private fun setSleepTimer(minutes: Int) {
@@ -1288,6 +1373,14 @@ class PlayerActivity : ComponentActivity() {
             if (event.action == KeyEvent.ACTION_UP) setSleepTimer(0)
             return true
         }
+        // Here and not in onKeyDown: a button of the error screen would take the OK.
+        if (isOk && numericInput.isNotEmpty()) {
+            if (event.action == KeyEvent.ACTION_UP) commitNumeric()
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_UP && event.keyCode in SEEK_KEYS) commitSeek()
+        // Any other key is about the channel on the banner, so stop waiting for more presses.
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode !in ZAP_KEYS) commitZap()
         return super.dispatchKeyEvent(event)
     }
 
@@ -1315,7 +1408,6 @@ class PlayerActivity : ComponentActivity() {
             channelListVisible = false
             tracksOverlayVisible = false
             statsOverlayVisible = false
-            errorOverlay = null
             appendNumeric(digit)
             return true
         }
@@ -1471,12 +1563,7 @@ class PlayerActivity : ComponentActivity() {
                 true
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                when {
-                    // OK while composing a channel number commits it immediately.
-                    numericInput.isNotEmpty() -> commitNumeric()
-                    isLive -> openChannelList()
-                    else -> showControls()
-                }
+                if (isLive) openChannelList() else showControls()
                 true
             }
             else -> super.onKeyDown(keyCode, event)
@@ -1514,8 +1601,25 @@ class PlayerActivity : ComponentActivity() {
 
     private fun seekBy(deltaMs: Long) {
         val p = player ?: return
-        val duration = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-        p.seekTo((p.currentPosition + deltaMs).coerceIn(0L, duration))
+        seek.add(deltaMs, p.currentPosition, p.duration)
+        // The key's release normally ends it; this catches a release that never arrives.
+        seekJob?.cancel()
+        seekJob = lifecycleScope.launch {
+            delay(SEEK_RELEASE_TIMEOUT_MS)
+            commitSeek()
+        }
+    }
+
+    private fun commitSeek() {
+        seekJob?.cancel()
+        // Jump first: the timebar falls back to the player's own position after that.
+        seek.targetMs?.let { player?.seekTo(it) }
+        seek.release()
+    }
+
+    private fun cancelSeek() {
+        seekJob?.cancel()
+        seek.release()
     }
 
     private fun controlsUi(): ControlsUi? {
@@ -1544,6 +1648,7 @@ class PlayerActivity : ComponentActivity() {
             isFavorite = current.id in favoriteIds,
             live = if (current.type != ContentType.TV) null
             else BannerInfo(current, liveProgramme, liveNext, numberById[current.id] ?: (currentIndex + 1)),
+            seekTargetMs = seek.targetMs,
             focusToken = controlsFocusToken,
         )
     }
@@ -1590,6 +1695,7 @@ class PlayerActivity : ComponentActivity() {
         if (window.attributes.preferredDisplayModeId != 0) {
             window.attributes = window.attributes.also { it.preferredDisplayModeId = 0 }
         }
+        commitSeek()
         val p = player
         val current = channels.getOrNull(currentIndex)
         if (p != null && current != null && current.type != ContentType.TV) {
@@ -1600,6 +1706,11 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun stopPlayback() {
+        startJob?.cancel()
+        cancelZap()
+        cancelSeek()
+        unknownNumberJob?.cancel()
+        unknownNumber = null
         progressJob?.cancel()
         progressJob = null
         statsJob?.cancel()
@@ -1664,6 +1775,29 @@ class PlayerActivity : ComponentActivity() {
         private const val PROGRAMME_RECHECK_MS = 30_000L
         /** Idle time before a partially-typed channel number auto-commits. */
         private const val NUMERIC_COMMIT_MS = 1_500L
+        /** How long the viewer must pause while zapping before the stream starts. */
+        private const val ZAP_SETTLE_MS = 300L
+        private const val UNKNOWN_NUMBER_MS = 2_500L
+        /** Longer than the pause before a held key starts repeating (about half a second). */
+        private const val SEEK_RELEASE_TIMEOUT_MS = 900L
+        /** Media3 waits for 2.5 and 5 seconds; less makes zapping feel like television. */
+        private const val BUFFER_FOR_PLAYBACK_MS = 1_000
+        private const val BUFFER_AFTER_REBUFFER_MS = 2_000
+        private val SEEK_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+            KeyEvent.KEYCODE_MEDIA_REWIND,
+        )
+        /** Keys that don't end the wait while zapping: more zapping, or leaving. */
+        private val ZAP_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_CHANNEL_UP,
+            KeyEvent.KEYCODE_CHANNEL_DOWN,
+            KeyEvent.KEYCODE_BACK,
+            KeyEvent.KEYCODE_ESCAPE,
+        )
         private const val MAX_SUBTITLE_DELAY_MS = 10_000L
         /** Silent-retry budgets before the error screen shows; pauses double from one second. */
         private const val MAX_LIVE_RETRY = 4
