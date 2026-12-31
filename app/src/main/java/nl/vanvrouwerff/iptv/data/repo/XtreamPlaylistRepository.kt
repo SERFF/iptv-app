@@ -17,6 +17,7 @@ import nl.vanvrouwerff.iptv.data.epg.XmltvParser
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.xtream.CategoryFilter
 import nl.vanvrouwerff.iptv.data.xtream.XtreamApi
+import nl.vanvrouwerff.iptv.data.xtream.XtreamFields
 import nl.vanvrouwerff.iptv.data.xtream.XtreamUrls
 import nl.vanvrouwerff.iptv.data.xtream.XtreamCategory
 import nl.vanvrouwerff.iptv.data.xtream.XtreamLiveStream
@@ -181,6 +182,8 @@ class XtreamPlaylistRepository(
                 streamUrl = XtreamUrls.stream(host, "movie", username, password, "$streamId.$ext"),
                 epgChannelId = null,
                 type = ContentType.MOVIE,
+                rating = XtreamFields.rating(s.rating, s.rating5),
+                newSince = XtreamFields.epochMs(s.added),
             )
         }
     }
@@ -204,6 +207,8 @@ class XtreamPlaylistRepository(
                 streamUrl = null,
                 epgChannelId = null,
                 type = ContentType.SERIES,
+                rating = XtreamFields.rating(s.rating, s.rating5),
+                newSince = XtreamFields.epochMs(s.lastModified),
             )
         }
     }

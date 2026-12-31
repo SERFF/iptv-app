@@ -58,6 +58,7 @@ import androidx.tv.foundation.lazy.list.itemsIndexed
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import nl.vanvrouwerff.iptv.R
+import nl.vanvrouwerff.iptv.ui.components.AppButton
 import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.ui.channels.CategoryItem
@@ -127,7 +128,7 @@ fun CategoriesScreen(
                 color = IptvPalette.TextSecondary,
                 modifier = Modifier.width(336.dp),
             )
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(
                     text = state.selected?.let(DisplayNames::category).orEmpty(),
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
@@ -143,6 +144,18 @@ fun CategoriesScreen(
                     )
                 }
             }
+            Spacer(Modifier.width(16.dp))
+            AppButton(
+                text = stringResource(
+                    when (state.sort) {
+                        CategorySort.PROVIDER -> R.string.sort_provider
+                        CategorySort.NEWEST -> R.string.sort_newest
+                        CategorySort.NAME -> R.string.sort_name
+                        CategorySort.RATING -> R.string.sort_rating
+                    },
+                ),
+                onClick = vm::cycleSort,
+            )
         }
         Spacer(Modifier.height(12.dp))
         Row(modifier = Modifier.fillMaxSize()) {
@@ -186,7 +199,7 @@ fun CategoriesScreen(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             } else {
-                val gridState = remember(state.itemsCategory) { TvLazyGridState() }
+                val gridState = remember(state.itemsCategory, state.sort) { TvLazyGridState() }
                 TvLazyVerticalGrid(
                     state = gridState,
                     columns = if (type == ContentType.TV) TvGridCells.Adaptive(164.dp) else TvGridCells.Adaptive(120.dp),

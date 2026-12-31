@@ -138,6 +138,15 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { prefs -> prefs[LAST_EPG_REFRESH_AT] = nowMs }
     }
 
+    /** Chosen order within categories, per kind of content. */
+    fun categorySort(type: String): Flow<String?> = pref { it[categorySortKey(type)] }
+
+    suspend fun setCategorySort(type: String, value: String) {
+        context.dataStore.edit { prefs -> prefs[categorySortKey(type)] = value }
+    }
+
+    private fun categorySortKey(type: String) = stringPreferencesKey("category_sort::$type")
+
     /** Fingerprint of the source the stored catalogue came from; null before the first refresh. */
     val catalogueSource: Flow<String?> = pref { it[CATALOGUE_SOURCE] }
 

@@ -259,6 +259,10 @@
     <string name="phone_setup_body">Scan met je camera. Je telefoon moet op hetzelfde wifi-netwerk zitten.</string>
     <string name="phone_setup_offline">Geen netwerk gevonden; vul de gegevens hier in.</string>
     <string name="phone_setup_received">Gegevens van je telefoon ontvangen. Kies Opslaan om te beginnen.</string>
+    <string name="sort_provider">Volgorde: aanbieder</string>
+    <string name="sort_newest">Volgorde: nieuwste eerst</string>
+    <string name="sort_name">Volgorde: naam</string>
+    <string name="sort_rating">Volgorde: beoordeling</string>
     <string name="guide_earlier">◀ Eerder</string>
     <string name="guide_now">Nu</string>
     <string name="guide_tonight">Vanavond</string>

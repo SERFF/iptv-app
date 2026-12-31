@@ -20,6 +20,10 @@ data class ChannelEntity(
     /** Epoch millis when this row first appeared in the catalogue (preserved across refreshes). */
     val addedAt: Long = 0L,
     @androidx.room.ColumnInfo(defaultValue = "0") val archiveDays: Int = 0,
+    /** Provider's rating out of ten; 0 = none. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val rating: Float = 0f,
+    /** Epoch millis the provider says it added (series: last changed) this; 0 = not given. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val providerAddedAt: Long = 0L,
 )
 
 @Entity(

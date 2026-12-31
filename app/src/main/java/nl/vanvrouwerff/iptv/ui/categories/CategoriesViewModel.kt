@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import nl.vanvrouwerff.iptv.IptvApp
 import nl.vanvrouwerff.iptv.data.Channel
@@ -28,6 +29,7 @@ data class CategoryBrowseState(
     val items: List<Channel> = emptyList(),
     /** The category [items] belong to; briefly the previous one after a switch. */
     val itemsCategory: String? = null,
+    val sort: CategorySort = CategorySort.PROVIDER,
 ) {
     val itemsReady: Boolean get() = itemsCategory != null && itemsCategory == selected
 }
@@ -35,6 +37,7 @@ data class CategoryBrowseState(
 @OptIn(ExperimentalCoroutinesApi::class)
 class CategoriesViewModel : ViewModel() {
 
+    private val settings = IptvApp.get().settings
     private val dao = IptvApp.get().database.channelDao()
     private val type = MutableStateFlow<ContentType?>(null)
     private val selected = MutableStateFlow<String?>(null)
@@ -76,8 +79,17 @@ class CategoriesViewModel : ViewModel() {
         }
     }.flowOn(Dispatchers.Default)
 
+    private val sort = type.flatMapLatest { t ->
+        if (t == null) kotlinx.coroutines.flow.flowOf(CategorySort.PROVIDER)
+        else settings.categorySort(t.name).map { CategorySort.parse(it, t) }
+    }
+
+    private val sortedItems = combine(items, sort) { list, order ->
+        list?.let { (category, titles) -> category to order.sorted(titles) } to order
+    }.flowOn(Dispatchers.Default)
+
     val state: StateFlow<CategoryBrowseState> =
-        combine(categories, selected, items) { cats, sel, list ->
+        combine(categories, selected, sortedItems) { cats, sel, (list, order) ->
             val effective = sel?.takeIf { it in cats } ?: cats.firstOrNull()
             if (effective != sel && effective != null) selected.value = effective
             CategoryBrowseState(
@@ -85,6 +97,7 @@ class CategoriesViewModel : ViewModel() {
                 selected = effective,
                 items = list?.second.orEmpty(),
                 itemsCategory = list?.first,
+                sort = order,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CategoryBrowseState())
 
@@ -95,6 +108,12 @@ class CategoriesViewModel : ViewModel() {
         } else if (initialCategory != null) {
             selected.value = initialCategory
         }
+    }
+
+    fun cycleSort() {
+        val t = type.value ?: return
+        val next = CategorySort.next(state.value.sort, t)
+        viewModelScope.launch { settings.setCategorySort(t.name, next.name) }
     }
 
     fun select(category: String) {
