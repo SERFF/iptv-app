@@ -55,6 +55,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -69,6 +70,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import nl.vanvrouwerff.iptv.BuildConfig
 import nl.vanvrouwerff.iptv.R
+import nl.vanvrouwerff.iptv.data.xtream.XtreamAccount
 import nl.vanvrouwerff.iptv.data.remote.NetErrors
 import nl.vanvrouwerff.iptv.data.settings.SourceTestResult
 import nl.vanvrouwerff.iptv.ui.components.AppButton
@@ -335,6 +337,7 @@ private fun SourceSection(state: SettingsUiState, vm: SettingsViewModel, onSaved
                 if (state.testing) Spinner()
             }
             SourceFeedback(state)
+            if (state.type == SourceType.Xtream) state.account?.let { AccountLine(it) }
         }
         PhoneSetupPanel(modifier = Modifier.width(196.dp))
     }
@@ -372,6 +375,36 @@ private fun SourceFeedback(state: SettingsUiState) {
         Text(text = text, style = MaterialTheme.typography.bodyMedium, color = IptvPalette.TextPrimary)
     }
 }
+
+/** End date and connection limit of the saved subscription, as far as the provider tells. */
+@Composable
+private fun AccountLine(account: XtreamAccount) {
+    val now = remember(account) { System.currentTimeMillis() }
+    val zone = java.time.ZoneId.systemDefault()
+    val daysLeft = account.daysLeft(now, zone)
+    val lines = buildList {
+        account.expiresAt?.let {
+            val date = java.time.Instant.ofEpochMilli(it).atZone(zone).format(AccountDateFormat)
+            add(stringResource(if (it < now) R.string.account_expired else R.string.account_until, date))
+        }
+        account.maxConnections?.let { max ->
+            val active = account.activeConnections
+            add(
+                if (active == null) pluralStringResource(R.plurals.account_connections, max, max)
+                else pluralStringResource(R.plurals.account_connections_used, max, max, active),
+            )
+        }
+    }
+    Text(
+        text = lines.joinToString("  \u00B7  "),
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (daysLeft != null && daysLeft <= ACCOUNT_WARNING_DAYS) IptvPalette.AccentSoft else IptvPalette.TextSecondary,
+    )
+}
+
+private val AccountDateFormat =
+    java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale("nl", "NL"))
+private const val ACCOUNT_WARNING_DAYS = 14L
 
 @Composable
 private fun PlaybackSection(state: SettingsUiState, vm: SettingsViewModel) {

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -17,6 +18,7 @@ import nl.vanvrouwerff.iptv.data.settings.PhoneSetupServer
 import nl.vanvrouwerff.iptv.IptvApp
 import nl.vanvrouwerff.iptv.R
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
+import nl.vanvrouwerff.iptv.data.xtream.XtreamAccount
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 enum class SourceType { M3u, Xtream }
@@ -48,6 +50,8 @@ data class SettingsUiState(
     /** Set when a phone just sent the form, so the screen can say so. */
     val filledFromPhone: Boolean = false,
     val lastRefreshAtMs: Long = 0L,
+    /** Subscription of the saved source; null for M3U and when the provider tells nothing. */
+    val account: XtreamAccount? = null,
 )
 
 /** Language choices offered for audio and subtitles, as ISO 639-1 codes ("" = no preference). */
@@ -102,6 +106,14 @@ class SettingsViewModel : ViewModel() {
                 .filterNotNull()
                 .onEach { applyPhoneSubmission(it) }
                 .launchIn(viewModelScope)
+        }
+        viewModelScope.launch {
+            app.settings.sourceConfig.collectLatest { source ->
+                _state.update { it.copy(account = null) }
+                if (source !is SourceConfig.Xtream) return@collectLatest
+                val account = XtreamAccount.fetch(source)
+                _state.update { it.copy(account = account) }
+            }
         }
         app.settings.lastRefreshSuccessAt
             .onEach { ts -> _state.update { it.copy(lastRefreshAtMs = ts) } }

@@ -250,6 +250,16 @@
     <string name="settings_subtitle_lang_title">Voorkeurstaal ondertitels</string>
     <string name="settings_lang_none">Geen voorkeur</string>
     <string name="settings_lang_off">Uit</string>
+    <string name="account_until">Abonnement loopt tot %1$s</string>
+    <string name="account_expired">Abonnement verlopen op %1$s</string>
+    <plurals name="account_connections">
+        <item quantity="one">%1$d verbinding tegelijk</item>
+        <item quantity="other">%1$d verbindingen tegelijk</item>
+    </plurals>
+    <plurals name="account_connections_used">
+        <item quantity="one">%1$d verbinding tegelijk, %2$d in gebruik</item>
+        <item quantity="other">%1$d verbindingen tegelijk, %2$d in gebruik</item>
+    </plurals>
     <string name="settings_test">Verbinding testen</string>
     <string name="settings_testing">Testen…</string>
     <string name="settings_test_ok">Verbinding werkt: %1$s zenders, %2$s films, %3$s series gevonden.</string>
