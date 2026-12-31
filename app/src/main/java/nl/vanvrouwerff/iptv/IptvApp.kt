@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import nl.vanvrouwerff.iptv.data.ContentType
+import nl.vanvrouwerff.iptv.data.crash.CrashReports
 import nl.vanvrouwerff.iptv.data.db.IptvDatabase
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.remote.NetErrors
@@ -119,6 +120,8 @@ class IptvApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // First, so a crash further on in start-up is reported too.
+        CrashReports.start(this, settings.sourceConfig, appScope)
         // Must wire up OkHttp before anyone touches it — repositories grab it via
         // HttpClient.okHttp for Retrofit construction, and Coil below reuses the same
         // instance so connection pools aren't fragmented.

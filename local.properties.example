@@ -9,6 +9,10 @@ sdk.dir=/path/to/your/Android/sdk
 # Get one at https://www.themoviedb.org/settings/api
 TMDB_BEARER_TOKEN=
 
+# DSN of a Lentry or Sentry project for crash reports. Leave empty to send nothing.
+# Reports hold no user data; stream addresses and logins are filtered out.
+LENTRY_DSN=
+
 # Optional release signing. Without these, release builds are signed with the debug key.
 # RELEASE_STORE_FILE=keystore/release.jks
 # RELEASE_STORE_PASSWORD=

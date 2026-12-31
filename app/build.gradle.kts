@@ -16,6 +16,9 @@ val localProps: Properties = Properties().apply {
 }
 val tmdbBearerToken: String = localProps.getProperty("TMDB_BEARER_TOKEN", "")
 
+// Where crash reports go; empty turns them off.
+val lentryDsn: String = localProps.getProperty("LENTRY_DSN", "").trim()
+
 android {
     namespace = "nl.vanvrouwerff.iptv"
     compileSdk = 34
@@ -28,6 +31,7 @@ android {
         versionName = "0.2.0"
 
         buildConfigField("String", "TMDB_BEARER_TOKEN", "\"$tmdbBearerToken\"")
+        buildConfigField("String", "LENTRY_DSN", "\"$lentryDsn\"")
     }
 
     signingConfigs {
@@ -139,6 +143,7 @@ dependencies {
 
     implementation(libs.youtube.player.core)
     implementation(libs.zxing.core)
+    implementation(libs.sentry.android.core)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -76,6 +76,11 @@
 -keep class nl.vanvrouwerff.iptv.MainActivity { *; }
 -keep class nl.vanvrouwerff.iptv.player.PlayerActivity { *; }
 
+# --- Crash reports: our own class and method names stay readable. Line numbers are R8's own;
+# app/build/outputs/mapping/release/mapping.txt of that build translates them. ---
+-keepattributes SourceFile, LineNumberTable
+-keepnames class nl.vanvrouwerff.iptv.** { *; }
+
 # --- Misc: keep BuildConfig (TMDB token field is read by app code) ---
 -keep class nl.vanvrouwerff.iptv.BuildConfig { *; }
 

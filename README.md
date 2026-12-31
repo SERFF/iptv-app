@@ -123,6 +123,12 @@ TMDB_BEARER_TOKEN=eyJhbGciOi...
 Without a token the app behaves identically except TMDB-powered rails and
 artwork are hidden.
 
+### Crash reports (optional)
+
+Set `LENTRY_DSN` in `local.properties` to the DSN of a Lentry or Sentry project
+to receive crashes and hangs. Leave it empty to send nothing. Reports carry no
+user data; stream addresses and logins are filtered out on the device.
+
 ## Installing on an Android TV device
 
 1. Enable **Developer options** on the TV (Settings → Device Preferences →

@@ -42,6 +42,11 @@
             android:screenOrientation="landscape"
             android:theme="@style/Theme.Iptv.Player" />
 
+        <!-- Crash reporting is started from code (CrashReports), and only when a DSN is set. -->
+        <meta-data
+            android:name="io.sentry.auto-init"
+            android:value="false" />
+
     </application>
 
 </manifest>
