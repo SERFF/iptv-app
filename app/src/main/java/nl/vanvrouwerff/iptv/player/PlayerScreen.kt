@@ -176,6 +176,8 @@ fun PlayerScreen(
                     // forwards the first OK press, which in turn focuses a controller button.
                     isFocusable = true
                     isFocusableInTouchMode = true
+                    // Android would lay a light veil over the picture while this has focus.
+                    defaultFocusHighlightEnabled = false
                     descendantFocusability = android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
