@@ -62,4 +62,18 @@ class StreamAddressTest {
         assertEquals(url, StreamAddress.hide(url, xtream))
         assertEquals(url, StreamAddress.open(url, xtream))
     }
+
+    @Test
+    fun `headers and archive times stay, the login goes`() {
+        listOf(
+            "http://cdn.tv/play?id=3&username=jan&password=geheim|User-Agent=VLC",
+            "http://cdn.tv/timeshift/jan/geheim/{duration:60}/{Y}-{m}-{d}:{H}-{M}/3.m3u8|User-Agent=VLC",
+        ).forEach { url ->
+            val stored = StreamAddress.hide(url, m3u)
+            assertFalse(stored, "geheim" in stored || "jan" in stored)
+            assertEquals(url, StreamAddress.open(stored, m3u))
+        }
+        val withHeader = SourceConfig.M3u(m3u.url + "|User-Agent=VLC")
+        assertEquals("http://h/{user}/{pass}/1.ts", StreamAddress.hide("http://h/jan/geheim/1.ts", withHeader))
+    }
 }

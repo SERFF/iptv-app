@@ -60,15 +60,15 @@ object StreamAddress {
         val login = login(source) ?: return url
         return url
             .replace("/${login.user}/${login.pass}/", "/$USER/$PASS/")
-            .replace(Regex("""([?&]username=)${Regex.escape(login.user)}(?=&|$)""")) { it.groupValues[1] + USER }
-            .replace(Regex("""([?&]password=)${Regex.escape(login.pass)}(?=&|$)""")) { it.groupValues[1] + PASS }
+            .replace(Regex("""([?&]username=)${Regex.escape(login.user)}(?=[&|]|$)""")) { it.groupValues[1] + USER }
+            .replace(Regex("""([?&]password=)${Regex.escape(login.pass)}(?=[&|]|$)""")) { it.groupValues[1] + PASS }
     }
 
     private class Login(val user: String, val pass: String)
 
     /** Name and password as they are written in the playlist address, so still encoded. */
     private fun login(source: SourceConfig.M3u): Login? {
-        val parameters = source.url.substringAfter('?', "").substringBefore('#').split('&')
+        val parameters = source.url.substringBefore('|').substringAfter('?', "").substringBefore('#').split('&')
             .associate { it.substringBefore('=') to it.substringAfter('=', "") }
         val user = parameters["username"].orEmpty()
         val pass = parameters["password"].orEmpty()

@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import nl.vanvrouwerff.iptv.data.epg.XmltvParser
 import nl.vanvrouwerff.iptv.data.m3u.M3uParser
+import nl.vanvrouwerff.iptv.data.m3u.StreamHeaders
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.remote.HttpStatusException
 import okhttp3.OkHttpClient
@@ -24,9 +25,7 @@ class M3uPlaylistRepository(
     ): PlaylistSnapshot =
         withContext(Dispatchers.IO) {
             onProgress(ImportProgress(ImportProgress.Stage.Downloading, 0))
-            val request = Request.Builder()
-                .url(url)
-                .cacheControl(HttpClient.NO_STORE)
+            val request = request(url)
                 .apply {
                     if (etag != null) header("If-None-Match", etag)
                     if (lastModified != null) header("If-Modified-Since", lastModified)
@@ -43,7 +42,11 @@ class M3uPlaylistRepository(
                 val body = response.body ?: error("Lege playlist")
                 var guideUrl: String? = null
                 val channels = body.charStream().buffered().useLines { lines ->
-                    M3uParser.parse(lines.onEachIndexed { i, line -> if (i == 0) guideUrl = M3uParser.guideUrl(line) })
+                    M3uParser.parse(
+                        lines.onEachIndexed { i, line -> if (i == 0) guideUrl = M3uParser.guideUrl(line) },
+                        // A provider that asks for these on the list asks for them on the streams.
+                        headers = StreamHeaders.split(url).headers,
+                    )
                 }
                 onProgress(ImportProgress(ImportProgress.Stage.Live, channels.size))
                 val keys = channels.mapNotNullTo(HashSet()) { it.epgChannelId }
@@ -64,7 +67,7 @@ class M3uPlaylistRepository(
 
     override suspend fun fetchProgrammes(epgKeys: Set<String>): XmltvParser.Result? =
         withContext(Dispatchers.IO) {
-            val header = httpClient.newCall(Request.Builder().url(url).cacheControl(HttpClient.NO_STORE).build()).execute().use { response ->
+            val header = httpClient.newCall(request(url).build()).execute().use { response ->
                 if (!response.isSuccessful) throw HttpStatusException(response.code)
                 response.body?.charStream()?.buffered()?.readLine().orEmpty()
             }
@@ -72,14 +75,20 @@ class M3uPlaylistRepository(
         }
 
     private fun downloadGuide(guideUrl: String, keys: Set<String>): XmltvParser.Result =
-        httpClient.newCall(Request.Builder().url(guideUrl).cacheControl(HttpClient.NO_STORE).build()).execute().use { response ->
+        httpClient.newCall(request(guideUrl).build()).execute().use { response ->
             if (!response.isSuccessful) throw HttpStatusException(response.code)
             val body = response.body ?: error("Lege gids")
             body.byteStream().unzipped().use { stream -> XmltvParser.parse(stream) { it in keys } }
         }
 
-    private companion object {
-        const val TAG = "M3uRepo"
+    companion object {
+        private const val TAG = "M3uRepo"
+
+        /** A request for [address], which may have headers behind it. */
+        internal fun request(address: String): Request.Builder {
+            val (url, headers) = StreamHeaders.split(address)
+            return Request.Builder().url(url).cacheControl(HttpClient.NO_STORE).apply { headers.forEach { (name, value) -> header(name, value) } }
+        }
     }
 }
 

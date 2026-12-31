@@ -17,7 +17,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
-import nl.vanvrouwerff.iptv.data.remote.HttpClient
 
 private const val TAG = "PlayerActivity"
 
@@ -25,9 +24,9 @@ private const val TAG = "PlayerActivity"
 private const val BUFFER_FOR_PLAYBACK_MS = 1_000
 private const val BUFFER_AFTER_REBUFFER_MS = 2_000
 
-/** A player set up for IPTV streams. [extractors] holds the flags for broadcast streams. */
+/** A player set up for IPTV streams. [extractors] holds the flags for broadcast streams, [http] the headers. */
 @OptIn(UnstableApi::class)
-internal fun buildPlayer(context: Context, extractors: DefaultExtractorsFactory): ExoPlayer {
+internal fun buildPlayer(context: Context, extractors: DefaultExtractorsFactory, http: OkHttpDataSource.Factory): ExoPlayer {
     // Route audio through the media stream, enable decoder fallback (many IPTV
     // streams carry AC-3/E-AC-3 audio that the primary MediaCodec on the Formuler
     // refuses — the fallback decoder then picks it up instead of silently dropping
@@ -39,8 +38,7 @@ internal fun buildPlayer(context: Context, extractors: DefaultExtractorsFactory)
         .build()
     val renderersFactory = DefaultRenderersFactory(context)
         .setEnableDecoderFallback(true)
-    // OkHttp follows http→https / load-balancer redirects that DefaultHttpDataSource refuses.
-    val dataSourceFactory = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(HttpClient.streaming))
+    val dataSourceFactory = DefaultDataSource.Factory(context, http)
     // Both `setExceedAudioConstraintsIfNecessary` and
     // `setExceedRendererCapabilitiesIfNecessary` live on DefaultTrackSelector.Parameters,
     // not on the plain TrackSelectionParameters builder returned by buildUpon(). The TS

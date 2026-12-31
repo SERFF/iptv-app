@@ -16,4 +16,6 @@ data class Channel(
     val rating: Float = 0f,
     /** Epoch millis the provider added or last changed this title, else when we first saw it; 0 = unknown. */
     val newSince: Long = 0L,
+    /** Address of the archive of a playlist channel, see [nl.vanvrouwerff.iptv.data.catchup.CatchupTemplate]. */
+    val catchupUrl: String? = null,
 )

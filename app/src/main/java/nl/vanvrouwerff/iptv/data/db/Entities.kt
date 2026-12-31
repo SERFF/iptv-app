@@ -25,6 +25,7 @@ data class ChannelEntity(
     @androidx.room.ColumnInfo(defaultValue = "0") val rating: Float = 0f,
     /** Epoch millis the provider says it added (series: last changed) this; 0 = not given. */
     @androidx.room.ColumnInfo(defaultValue = "0") val providerAddedAt: Long = 0L,
+    val catchupUrl: String? = null,
 )
 
 @Entity(

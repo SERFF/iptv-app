@@ -15,6 +15,7 @@ fun ChannelEntity.toDomain(): Channel = Channel(
     archiveDays = archiveDays,
     rating = rating,
     newSince = if (providerAddedAt > 0L) providerAddedAt else addedAt,
+    catchupUrl = catchupUrl,
 )
 
 fun Channel.toEntity(
@@ -33,4 +34,5 @@ fun Channel.toEntity(
     archiveDays = archiveDays,
     rating = rating,
     providerAddedAt = newSince,
+    catchupUrl = catchupUrl,
 )

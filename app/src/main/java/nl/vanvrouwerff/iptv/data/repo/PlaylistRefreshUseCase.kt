@@ -158,7 +158,10 @@ class PlaylistRefreshUseCase(
 
         val t0 = SystemClock.elapsedRealtime()
         val channels = snapshot.channels.mapIndexed { i, c ->
-            c.copy(streamUrl = c.streamUrl?.let { StreamAddress.hide(it, source) }).toEntity(i)
+            c.copy(
+                streamUrl = c.streamUrl?.let { StreamAddress.hide(it, source) },
+                catchupUrl = c.catchupUrl?.let { StreamAddress.hide(it, source) },
+            ).toEntity(i)
         }
         val categories = snapshot.channels
             .mapNotNull { c -> c.groupTitle?.let { it to c.type.name } }
@@ -203,7 +206,7 @@ class PlaylistRefreshUseCase(
     companion object {
         private const val TAG = "PlaylistRefresh"
         /** Bump when the stored catalogue changes in a way that only a full reload brings in. */
-        const val CATALOGUE_VERSION = 18
+        const val CATALOGUE_VERSION = 19
         const val EPG_MAX_AGE_MS: Long = 6L * 3_600_000L
         /** Past programmes kept for catch-up; matches how far back the guide goes. */
         private const val EPG_HISTORY_MS: Long = 8L * 24 * 3_600_000L

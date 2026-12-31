@@ -172,4 +172,65 @@ class M3uParserTest {
         assertEquals(null, M3uParser.guideUrl("""#EXTM3U x-tvg-url="""""))
         assertEquals(null, M3uParser.guideUrl("<html>"))
     }
+
+    @Test
+    fun `headers for a stream are kept with its address`() {
+        val list = """
+            #EXTM3U
+            #EXTINF:-1,Een
+            #EXTVLCOPT:http-user-agent=VLC/3.0 (Linux; x)
+            #EXTVLCOPT:http-referrer=http://site.tv/?a=1&b=2
+            #EXTVLCOPT:network-caching=1000
+            http://x/1.ts
+            #EXTINF:-1,Twee
+            http://x/2.ts|User-Agent=Kodi%2F1&x_y=nee
+            #EXTINF:-1 user-agent="Drie/3",Drie
+            http://x/3.ts
+            #EXTINF:-1,Vier
+            http://x/4.ts
+        """.trimIndent()
+        val streams = M3uParser.parse(list).map { StreamHeaders.split(it.streamUrl!!) }
+        assertEquals(listOf("http://x/1.ts", "http://x/2.ts", "http://x/3.ts", "http://x/4.ts"), streams.map { it.url })
+        assertEquals(mapOf("User-Agent" to "VLC/3.0 (Linux; x)", "Referer" to "http://site.tv/?a=1&b=2"), streams[0].headers)
+        assertEquals(mapOf("User-Agent" to "Kodi/1"), streams[1].headers)
+        assertEquals(mapOf("User-Agent" to "Drie/3"), streams[2].headers)
+        assertEquals(emptyMap<String, String>(), streams[3].headers)
+
+        val withDefault = M3uParser.parse(list.lineSequence(), mapOf("User-Agent" to "Lijst")).map { StreamHeaders.split(it.streamUrl!!).headers["User-Agent"] }
+        assertEquals(listOf("VLC/3.0 (Linux; x)", "Kodi/1", "Drie/3", "Lijst"), withDefault)
+    }
+
+    @Test
+    fun `headers don't change which channel it is`() {
+        fun id(extra: String) = M3uParser.parse("#EXTINF:-1,Een\n${extra}http://x/1.ts").single().id
+        assertEquals(id(""), id("#EXTVLCOPT:http-user-agent=VLC\n"))
+    }
+
+    @Test
+    fun `a header that can't be sent is left out`() {
+        assertEquals(emptyMap<String, String>(), StreamHeaders.split("http://x|Naam met spatie=1&=2&Leeg=&los").headers)
+        assertEquals(mapOf("User-Agent" to "ab"), StreamHeaders.split("http://x|User-Agent=a%0D%0Ab").headers)
+        assertEquals(mapOf("User-Agent" to "100% a+b"), StreamHeaders.split("http://x|User-Agent=100% a+b").headers)
+    }
+
+    @Test
+    fun `archive per channel and for the whole list`() {
+        val channels = M3uParser.parse(
+            """
+            #EXTM3U catchup="append" catchup-days="3" catchup-source="?t={utc}"
+            #EXTINF:-1,Een
+            http://x/1.m3u8
+            #EXTINF:-1 catchup="shift" catchup-days="5",Twee
+            http://x/2.m3u8?k=1
+            #EXTINF:-1 catchup-days="0",Drie
+            http://x/3.m3u8
+            #EXTINF:-1,Film
+            http://x/4.mp4
+            """.trimIndent(),
+        )
+        assertEquals(listOf(3, 5, 0, 0), channels.map { it.archiveDays })
+        assertEquals(listOf("http://x/1.m3u8?t={utc}", "http://x/2.m3u8?k=1&utc={utc}&lutc={lutc}", null, null), channels.map { it.catchupUrl })
+        val old = M3uParser.parse("#EXTM3U\n#EXTINF:-1 tvg-rec=\"4\",A\nhttp://x/1.m3u8\n#EXTINF:-1 tvg-rec=\"0\",B\nhttp://x/2.m3u8\n#EXTINF:-1,C\nhttp://x/3.m3u8")
+        assertEquals(listOf(4, 0, 0), old.map { it.archiveDays })
+    }
 }

@@ -12,12 +12,13 @@ import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
+import nl.vanvrouwerff.iptv.data.settings.StreamAddress
 import nl.vanvrouwerff.iptv.data.xtream.XtreamUrls
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import java.time.ZoneId
 
-/** Catch-up (terugkijken) on Xtream sources: which programmes can be replayed and from where. */
+/** Catch-up (terugkijken): which programmes can be replayed and from where. */
 object Catchup {
 
     const val ID_PREFIX = "catchup:"
@@ -31,7 +32,7 @@ object Catchup {
     fun isAvailable(channel: Channel, startMs: Long, stopMs: Long, now: Long): Boolean =
         channel.type == ContentType.TV &&
             channel.archiveDays > 0 &&
-            channel.id.startsWith(LIVE_PREFIX) &&
+            (channel.catchupUrl != null || channel.id.startsWith(LIVE_PREFIX)) &&
             startMs < now &&
             startMs >= now - channel.archiveDays * DAY_MS &&
             stopMs > startMs
@@ -66,23 +67,29 @@ object Catchup {
     }
 
     /**
-     * Builds a playable item for the programme [startMs]..[stopMs] on [channel], or null when
-     * the source is not Xtream. A programme that is still running is replayed up to now.
+     * Builds a playable item for the programme [startMs]..[stopMs] on [channel], or null when its
+     * archive can't be reached. A programme that is still running is replayed up to now.
      */
     suspend fun item(channel: Channel, title: String, startMs: Long, stopMs: Long): Channel? {
-        val source = IptvApp.get().settings.sourceConfig.first() as? SourceConfig.Xtream ?: return null
-        val streamId = channel.id.removePrefix(LIVE_PREFIX).ifBlank { return null }
-        val end = minOf(stopMs, System.currentTimeMillis())
-        val minutes = ((end - startMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
-        val url = XtreamUrls.timeshift(
-            host = source.host,
-            username = source.username,
-            password = source.password,
-            streamId = streamId,
-            startMs = startMs,
-            durationMinutes = minutes,
-            serverZone = serverZone(source),
-        )
+        val source = IptvApp.get().settings.sourceConfig.first() ?: return null
+        val now = System.currentTimeMillis()
+        val end = minOf(stopMs, now)
+        val url = when (source) {
+            is SourceConfig.Xtream -> XtreamUrls.timeshift(
+                host = source.host,
+                username = source.username,
+                password = source.password,
+                streamId = channel.id.removePrefix(LIVE_PREFIX).ifBlank { return null },
+                startMs = startMs,
+                durationMinutes = ((end - startMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1),
+                serverZone = serverZone(source),
+            )
+            is SourceConfig.M3u -> {
+                val template = StreamAddress.open(channel.catchupUrl ?: return null, source)
+                val zone = xtreamServer(template)?.let { serverZone(it) } ?: ZoneId.systemDefault()
+                CatchupTemplate.fill(template, startMs, end, now, zone)
+            }
+        }
         return Channel(
             id = idOf(channel.id, startMs, stopMs),
             name = "${channel.name} · $title",
@@ -92,6 +99,14 @@ object Catchup {
             epgChannelId = null,
             type = ContentType.MOVIE,
         )
+    }
+
+    /** A playlist made by an Xtream server writes its times the way that server does. */
+    private fun xtreamServer(template: String): SourceConfig.Xtream? {
+        val url = template.substringBefore('|').toHttpUrlOrNull() ?: return null
+        val path = url.pathSegments
+        if (path.size != 6 || path[0] != "timeshift") return null
+        return SourceConfig.Xtream("${url.scheme}://${url.host}:${url.port}", path[1], path[2])
     }
 
     private suspend fun serverZone(source: SourceConfig.Xtream): ZoneId {

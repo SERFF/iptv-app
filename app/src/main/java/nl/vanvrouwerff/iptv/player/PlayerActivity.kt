@@ -24,6 +24,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -44,6 +45,8 @@ import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.db.ChannelDao
 import nl.vanvrouwerff.iptv.data.db.WatchProgressEntity
 import nl.vanvrouwerff.iptv.data.db.WatchedEpisodeEntity
+import nl.vanvrouwerff.iptv.data.m3u.StreamHeaders
+import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
 import nl.vanvrouwerff.iptv.data.settings.StreamAddress
 import nl.vanvrouwerff.iptv.goImmersive
@@ -83,6 +86,8 @@ class PlayerActivity : ComponentActivity() {
     private var buffering by mutableStateOf(false)
     private var reconnecting by mutableStateOf(false)
     private val extractors = DefaultExtractorsFactory()
+    /** OkHttp follows http→https and load-balancer redirects that Media3's own client refuses. */
+    private val http = OkHttpDataSource.Factory(HttpClient.streaming)
     private val splitPictures = mutableSetOf<String>()
     private var pictureJob: Job? = null
     private var stableJob: Job? = null
@@ -406,7 +411,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun initPlayer(initialResumeMs: Long) {
         logAudioCapabilities(this)
-        val p = buildPlayer(this, extractors)
+        val p = buildPlayer(this, extractors, http)
         p.volume = 1f
         p.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ -> frameRate.onFrame(presentationTimeUs) }
         p.addAnalyticsListener(object : AnalyticsListener {
@@ -629,8 +634,15 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    /** Stored addresses have no login in them; it is filled in here and nowhere else. */
-    private fun mediaItem(stored: String): MediaItem = MediaItem.fromUri(StreamAddress.open(stored, source))
+    /**
+     * Stored addresses have no login in them; it is filled in here and nowhere else. Headers the
+     * playlist asks for go along with every request of this item, so also for its segments.
+     */
+    private fun mediaItem(stored: String): MediaItem {
+        val (url, headers) = StreamHeaders.split(StreamAddress.open(stored, source))
+        http.setDefaultRequestProperties(headers)
+        return MediaItem.fromUri(url)
+    }
 
     /** Only channels that stay on for a while; zapping past one doesn't count as watching. */
     private fun rememberRecent(channel: Channel) {
