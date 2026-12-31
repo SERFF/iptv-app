@@ -197,12 +197,15 @@ private fun DetailBody(
             )
         }
     }
+    // Only once the menu is gone: while it is there it holds on to the focus.
+    LaunchedEffect(menuOpen) {
+        if (menuOpen || menuTarget == null) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        runCatching { menuReturn.requestFocus() }
+    }
     val target = menuTarget
     if (menuOpen && target != null) {
-        val close: () -> Unit = {
-            menuOpen = false
-            runCatching { menuReturn.requestFocus() }
-        }
+        val close: () -> Unit = { menuOpen = false }
         BackHandler(enabled = true, onBack = close)
         MarkMenu(
             target = target,

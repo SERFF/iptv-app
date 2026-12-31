@@ -244,6 +244,8 @@ class SeriesDetailViewModel : ViewModel() {
     }
 
     fun markWatched(episodes: List<Episode>, watched: Boolean) {
+        // Finishing a season moves "next up" to the next one; the list must not jump along.
+        userPickedSeason = true
         val profileId = activeProfileIdFlow.value
         // App scope: finding the next episode may need the network, and must survive leaving.
         app.appScope.launch {

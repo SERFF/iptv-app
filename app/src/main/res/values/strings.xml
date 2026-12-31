@@ -29,6 +29,7 @@
     <string name="channels_empty_type_movies">Geen films beschikbaar bij deze bron.</string>
     <string name="channels_empty_type_series">Geen series beschikbaar bij deze bron.</string>
 
+    <string name="profile_empty_type">Voor dit profiel is hier niets aangevinkt.</string>
     <string name="favorites_empty_title">Nog geen favorieten</string>
     <string name="favorites_empty_hint">Kies links een categorie en druk op OK bij een zender.</string>
     <string name="favorites_manage">Kanalen beheren</string>

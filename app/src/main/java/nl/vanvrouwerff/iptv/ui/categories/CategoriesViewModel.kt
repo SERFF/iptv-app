@@ -30,6 +30,8 @@ data class CategoryBrowseState(
     /** The category [items] belong to; briefly the previous one after a switch. */
     val itemsCategory: String? = null,
     val sort: CategorySort = CategorySort.PROVIDER,
+    /** The active profile only shows ticked categories, and none of this kind. */
+    val nothingAllowed: Boolean = false,
 ) {
     val itemsReady: Boolean get() = itemsCategory != null && itemsCategory == selected
 }
@@ -88,7 +90,7 @@ class CategoriesViewModel : ViewModel() {
     }.flowOn(Dispatchers.Default)
 
     val state: StateFlow<CategoryBrowseState> =
-        combine(categories, selected, sortedItems) { cats, sel, (list, order) ->
+        combine(categories, selected, sortedItems, filter) { cats, sel, (list, order), f ->
             val effective = sel?.takeIf { it in cats } ?: cats.firstOrNull()
             if (effective != sel && effective != null) selected.value = effective
             CategoryBrowseState(
@@ -97,6 +99,7 @@ class CategoriesViewModel : ViewModel() {
                 items = list?.second.orEmpty(),
                 itemsCategory = list?.first,
                 sort = order,
+                nothingAllowed = cats.isEmpty() && f.onlyTicked,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CategoryBrowseState())
 

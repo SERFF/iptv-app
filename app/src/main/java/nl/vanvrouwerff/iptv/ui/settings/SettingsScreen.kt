@@ -396,7 +396,7 @@ private fun AccountLine(account: XtreamAccount) {
         }
     }
     Text(
-        text = lines.joinToString("  \u00B7  "),
+        text = lines.joinToString("\n"),
         style = MaterialTheme.typography.bodyMedium,
         color = if (daysLeft != null && daysLeft <= ACCOUNT_WARNING_DAYS) IptvPalette.AccentSoft else IptvPalette.TextSecondary,
     )

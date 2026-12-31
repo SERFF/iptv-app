@@ -128,6 +128,8 @@ data class ChannelsUiState(
     val recentSearches: List<String> = emptyList(),
     /** Hero trailers autoplay (Instellingen → Weergave). */
     val trailersAutoplay: Boolean = true,
+    /** Tabs of which the kids profile has no category ticked: empty by choice, not by a fault. */
+    val nothingTicked: Set<ContentType> = emptySet(),
     val error: String? = null,
     /**
      * Channels with `streamUrl != null`, derived once per channels-update so click handlers
@@ -471,6 +473,13 @@ class ChannelsViewModel : ViewModel() {
         }
 
     init {
+        app.contentFilter
+            .onEach { filter ->
+                val none = ContentType.entries.filterTo(HashSet()) { filter.tickedOf(it)?.isEmpty() == true }
+                _state.update { it.copy(nothingTicked = none) }
+            }
+            .launchIn(viewModelScope)
+
         app.settings.trailersAutoplay
             .onEach { on -> _state.update { it.copy(trailersAutoplay = on) } }
             .launchIn(viewModelScope)

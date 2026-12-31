@@ -191,11 +191,11 @@ fun CategoriesScreen(
             }
             Spacer(Modifier.width(24.dp))
             val playable = remember(state.items) { state.items.filter { it.streamUrl != null } }
-            if (state.itemsReady && state.items.isEmpty()) {
+            if (state.nothingAllowed || (state.itemsReady && state.items.isEmpty())) {
                 StateMessage(
                     icon = Icons.Outlined.Info,
                     art = R.drawable.state_tv,
-                    title = stringResource(R.string.categories_empty),
+                    title = stringResource(if (state.nothingAllowed) R.string.profile_empty_type else R.string.categories_empty),
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             } else {

@@ -32,6 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -335,7 +337,7 @@ private fun AddProfileButton(onClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun EditingPanel(
     editing: EditingState,
@@ -356,6 +358,15 @@ private fun EditingPanel(
     //    to type anything.
     // Users who want to rename can D-pad up to reach the text field.
     val saveFocus = remember { FocusRequester() }
+    // The wide rows are skipped by the default focus search, which prefers whatever sits
+    // straight above or below the narrow buttons; so the way down and up is spelled out.
+    val kidsFocus = remember { FocusRequester() }
+    val categoriesFocus = remember { FocusRequester() }
+    val hasColors = AvatarArt.drawable(editing.avatarEmoji) == null
+    val downToKids = Modifier
+        .focusProperties { exit = { if (it == FocusDirection.Down) kidsFocus else FocusRequester.Default } }
+        .focusGroup()
+    val aboveButtons = if (editing.isKids) categoriesFocus else kidsFocus
     LaunchedEffect(editing.id ?: "__new__") {
         runCatching { saveFocus.requestFocus() }
     }
@@ -390,6 +401,7 @@ private fun EditingPanel(
             color = IptvPalette.TextSecondary,
         )
         TvLazyRow(
+            modifier = if (hasColors) Modifier else downToKids,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
         ) {
@@ -402,13 +414,13 @@ private fun EditingPanel(
             }
         }
         // A figure covers the whole circle, so a colour would change nothing.
-        if (AvatarArt.drawable(editing.avatarEmoji) == null) {
+        if (hasColors) {
             Text(
                 text = stringResource(R.string.profiles_color_label),
                 style = MaterialTheme.typography.labelMedium,
                 color = IptvPalette.TextSecondary,
             )
-            TvLazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TvLazyRow(modifier = downToKids, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(ProfileColorChoices, key = { it }) { argb ->
                     ColorSwatch(
                         argb = argb,
@@ -423,7 +435,9 @@ private fun EditingPanel(
             body = stringResource(R.string.profiles_kids_body),
             checked = editing.isKids,
             onToggle = { onKids(!editing.isKids) },
-            modifier = if (editing.isKids) Modifier else Modifier.focusProperties { down = saveFocus },
+            modifier = Modifier
+                .focusRequester(kidsFocus)
+                .focusProperties { down = if (editing.isKids) categoriesFocus else saveFocus },
         )
         if (editing.isKids) {
             AppButton(
@@ -432,7 +446,12 @@ private fun EditingPanel(
                     R.plurals.profiles_categories_some, editing.allowedCategories.size, editing.allowedCategories.size,
                 ),
                 onClick = onPickCategories,
-                modifier = Modifier.focusProperties { down = saveFocus },
+                modifier = Modifier
+                    .focusRequester(categoriesFocus)
+                    .focusProperties {
+                        up = kidsFocus
+                        down = saveFocus
+                    },
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -441,9 +460,13 @@ private fun EditingPanel(
                 onClick = onSave,
                 tone = ButtonTone.Primary,
                 enabled = editing.name.isNotBlank(),
-                modifier = Modifier.focusRequester(saveFocus),
+                modifier = Modifier.focusRequester(saveFocus).focusProperties { up = aboveButtons },
             )
-            AppButton(text = stringResource(R.string.profiles_delete_cancel), onClick = onCancel)
+            AppButton(
+                text = stringResource(R.string.profiles_delete_cancel),
+                onClick = onCancel,
+                modifier = Modifier.focusProperties { up = aboveButtons },
+            )
         }
     }
 }

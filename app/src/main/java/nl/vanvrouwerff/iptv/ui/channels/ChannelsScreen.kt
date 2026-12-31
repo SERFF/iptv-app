@@ -616,7 +616,11 @@ private fun RailsView(
                     kotlinx.coroutines.delay(EMPTY_SETTLE_MS)
                     settled = true
                 }
-                if (settled) CenterMessage(stringResource(emptyRes)) else LoadingRails()
+                when {
+                    state.selectedType in state.nothingTicked -> CenterMessage(stringResource(R.string.profile_empty_type))
+                    settled -> CenterMessage(stringResource(emptyRes))
+                    else -> LoadingRails()
+                }
             }
             else -> {
                 val leadingTitles = setOf(
