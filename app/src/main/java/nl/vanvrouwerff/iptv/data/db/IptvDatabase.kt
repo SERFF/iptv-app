@@ -20,8 +20,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ProfileEntity::class,
         WatchlistEntity::class,
         ReminderEntity::class,
+        PlaybackChoiceEntity::class,
     ],
-    version = 20,
+    version = 21,
     exportSchema = true,
 )
 abstract class IptvDatabase : RoomDatabase() {
@@ -36,6 +37,21 @@ abstract class IptvDatabase : RoomDatabase() {
         const val DEFAULT_PROFILE_NAME = "Hoofdprofiel"
         // Pleasant accent tint for the default avatar; users can pick their own for new profiles.
         const val DEFAULT_PROFILE_COLOR_ARGB: Int = 0xFFE53935.toInt()
+
+        internal val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS playback_choices (" +
+                        "profileId TEXT NOT NULL, " +
+                        "itemKey TEXT NOT NULL, " +
+                        "aspect TEXT, " +
+                        "audio TEXT, " +
+                        "subtitle TEXT, " +
+                        "updatedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(profileId, itemKey))",
+                )
+            }
+        }
 
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -360,6 +376,7 @@ abstract class IptvDatabase : RoomDatabase() {
                         MIGRATION_17_18,
                         MIGRATION_18_19,
                         MIGRATION_19_20,
+                        MIGRATION_20_21,
                     )
                     .addCallback(object : RoomDatabase.Callback() {
                         // Fresh installs skip migrations entirely — Room just builds tables

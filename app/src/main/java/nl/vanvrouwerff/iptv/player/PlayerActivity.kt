@@ -121,6 +121,9 @@ class PlayerActivity : ComponentActivity() {
     private var pendingZap: Int? = null
     private var zapJob: Job? = null
     private val seek = SeekGesture()
+    /** General player settings, and what was set for single channels, films and series. */
+    private var preferences: PlayerPreferences? = null
+    private val choices = mutableMapOf<String, PlaybackChoice>()
     private var seekJob: Job? = null
     private var startJob: Job? = null
     private var errorOverlay by mutableStateOf<ErrorState?>(null)
@@ -279,7 +282,7 @@ class PlayerActivity : ComponentActivity() {
                         onSelectChannelGroup = ::selectChannelGroup,
                         onZapFromList = ::zapFromList,
                         onPlayerViewReady = { view -> playerViewRef = view },
-                        onSelectAspect = { aspectMode = it },
+                        onSelectAspect = ::selectAspect,
                         onSelectAudio = ::applyAudioSelection,
                         onSelectSubtitle = ::applySubtitleSelection,
                         onChangeSubtitleDelay = ::setSubtitleDelay,
@@ -421,6 +424,8 @@ class PlayerActivity : ComponentActivity() {
         startJob = lifecycleScope.launch {
             // Before prepare(): applied later they'd switch track or tunneling on a running stream.
             val preferences = loadPlayerPreferences()
+            choices.clear()
+            dao.playbackChoices(IptvApp.get().activeProfileId.value).forEach { choices[it.itemKey] = PlaybackChoice.of(it) }
             val resume = pendingResumeMs
             pendingResumeMs = 0L
             initPlayer(resume, preferences)
@@ -474,7 +479,9 @@ class PlayerActivity : ComponentActivity() {
         // failure mode (Formuler decoder reporting "unsupported" for AC-3/DTS), so we leave
         // the selector at defaults rather than switching to DefaultTrackSelector.
         p.volume = 1f
-        applyPlayerPreferences(p, preferences)
+        this.preferences = preferences
+        tunneling = preferences.tunneling
+        frameRateMatching = preferences.frameRateMatching
         p.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
             frameRateProbe.add(presentationTimeUs)?.let { fps ->
                 runOnUiThread {
@@ -590,6 +597,7 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onTracksChanged(tracks: Tracks) {
                 tracksSnapshot = TracksSnapshot.from(tracks)
+                restoreTracks(tracksSnapshot)
                 // Diagnostic: dump the audio track summary so we can see in logcat which
                 // codec / channel-count was picked (or skipped). Filter by tag `PlayerActivity`
                 // — e.g. `adb logcat | grep PlayerActivity`.
@@ -732,6 +740,7 @@ class PlayerActivity : ComponentActivity() {
         // Still starting: the player picks up this item, from this position, when it is ready.
         val p = player ?: run { pendingResumeMs = resumeMs; return }
         p.setPlaybackSpeed(if (channel.type == ContentType.TV) 1f else speed)
+        applyPreferences(p, choiceFor(channel))
         applyTsFlags(channel)
         watchForPicture(channel)
         if (resumeMs > 0L) {
@@ -994,11 +1003,12 @@ class PlayerActivity : ComponentActivity() {
     private fun saveCurrentProgress() {
         // What the player holds, not what the list points at: those differ while switching.
         val channel = playingChannel ?: return
-        if (channel.type == ContentType.TV || Catchup.isCatchupId(channel.id)) return
+        if (channel.type == ContentType.TV) return
         val p = player ?: return
         val pos = p.currentPosition
-        val dur = p.duration
-        if (pos <= 0 || dur <= 0) return
+        if (pos <= 0 || p.duration <= 0) return
+        // A programme that is still on only plays up to "now", which is not its end.
+        val dur = Catchup.parseId(channel.id)?.let { maxOf(it.lengthMs, p.duration) } ?: p.duration
         val remaining = dur - pos
         val profileId = IptvApp.get().activeProfileId.value
         // App scope: this also runs from onStop right before the activity (and its
@@ -1272,28 +1282,68 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun applyAudioSelection(trackIndex: Int, groupIndex: Int) {
-        val p = player ?: return
         val group = tracksSnapshot.audioGroups.getOrNull(groupIndex) ?: return
-        val override = TrackSelectionOverride(group.mediaGroup, trackIndex)
-        p.trackSelectionParameters = p.trackSelectionParameters
-            .buildUpon()
-            .setOverrideForType(override)
-            .build()
+        selectTrack(group, trackIndex)
+        val picked = TrackChoice.of(tracksSnapshot.audioGroups.options(), tracksSnapshot.audioGroups.flatIndex(groupIndex, trackIndex))
+        rememberChoice { it.copy(audio = picked) }
     }
 
     private fun applySubtitleSelection(trackIndex: Int?, groupIndex: Int?) {
-        val p = player ?: return
-        val builder: TrackSelectionParameters.Builder = p.trackSelectionParameters.buildUpon()
         if (trackIndex == null || groupIndex == null) {
             // "Uit" — wipe any override on subtitles.
-            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-        } else {
-            val group = tracksSnapshot.subtitleGroups.getOrNull(groupIndex) ?: return
-            builder
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setOverrideForType(TrackSelectionOverride(group.mediaGroup, trackIndex))
+            val p = player ?: return
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+            rememberChoice { it.copy(subtitle = null, subtitlesOff = true) }
+            return
         }
-        p.trackSelectionParameters = builder.build()
+        val groups = tracksSnapshot.subtitleGroups
+        selectTrack(groups.getOrNull(groupIndex) ?: return, trackIndex)
+        val picked = TrackChoice.of(groups.options(), groups.flatIndex(groupIndex, trackIndex))
+        rememberChoice { it.copy(subtitle = picked, subtitlesOff = false) }
+    }
+
+    private fun selectTrack(group: TrackGroupSummary, trackIndex: Int) {
+        val p = player ?: return
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(group.mediaGroup.type, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaGroup, trackIndex))
+            .build()
+    }
+
+    private fun selectAspect(mode: AspectMode) {
+        aspectMode = mode
+        rememberChoice { it.copy(aspect = mode) }
+    }
+
+    private fun choiceFor(channel: Channel): PlaybackChoice =
+        PlaybackChoice.keyOf(channel, seriesMeta?.seriesChannelId)?.let(choices::get) ?: PlaybackChoice()
+
+    private fun rememberChoice(change: (PlaybackChoice) -> PlaybackChoice) {
+        val key = playingChannel?.let { PlaybackChoice.keyOf(it, seriesMeta?.seriesChannelId) } ?: return
+        val choice = change(choices[key] ?: PlaybackChoice())
+        choices[key] = choice
+        val row = choice.toEntity(IptvApp.get().activeProfileId.value, key, System.currentTimeMillis())
+        IptvApp.get().appScope.launch { dao.savePlaybackChoice(row) }
+    }
+
+    /**
+     * Language alone, set before the stream starts, can't tell two tracks of the same language
+     * apart. Once the tracks are known this picks the exact one.
+     */
+    private fun restoreTracks(tracks: TracksSnapshot) {
+        val choice = playingChannel?.let(::choiceFor) ?: return
+        choice.audio?.let { restoreTrack(tracks.audioGroups, it) }
+        choice.subtitle?.let { restoreTrack(tracks.subtitleGroups, it) }
+    }
+
+    private fun restoreTrack(groups: List<TrackGroupSummary>, choice: TrackChoice) {
+        val (group, track) = choice.find(groups.options())?.let(groups::at) ?: return
+        val override = player?.trackSelectionParameters?.overrides?.get(group.mediaGroup)
+        // Asked for already: a track this device can't play never becomes the selected one.
+        if (group.selectedIndex == track || override?.trackIndices == listOf(track)) return
+        selectTrack(group, track)
     }
 
     private class PlayerPreferences(
@@ -1315,21 +1365,20 @@ class PlayerActivity : ComponentActivity() {
         )
     }
 
-    /** Default aspect ratio and preferred audio/subtitle languages from Instellingen. */
-    private fun applyPlayerPreferences(p: ExoPlayer, preferences: PlayerPreferences) {
-        tunneling = preferences.tunneling
-        frameRateMatching = preferences.frameRateMatching
-        aspectMode = runCatching { AspectMode.valueOf(preferences.aspect) }.getOrDefault(AspectMode.FIT)
+    /** What was set for this item, and for the rest the defaults from Instellingen. */
+    private fun applyPreferences(p: ExoPlayer, choice: PlaybackChoice) {
+        val defaults = preferences ?: return
+        aspectMode = choice.aspect
+            ?: runCatching { AspectMode.valueOf(defaults.aspect) }.getOrDefault(AspectMode.FIT)
+        val subtitles = defaults.subtitleLanguage
+        val subtitlesOff = choice.subtitlesOff || (choice.subtitle == null && subtitles == "off")
         val builder = p.trackSelectionParameters.buildUpon()
-        if (preferences.audioLanguage.isNotBlank()) builder.setPreferredAudioLanguage(preferences.audioLanguage)
-        when (val subtitles = preferences.subtitleLanguage) {
-            "" -> Unit
-            "off" -> builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            else -> builder
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setPreferredTextLanguage(subtitles)
-        }
-        (builder as? DefaultTrackSelector.Parameters.Builder)?.setTunnelingEnabled(tunneling && speed == 1f)
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setPreferredAudioLanguage(choice.audio?.language ?: defaults.audioLanguage.ifBlank { null })
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitlesOff)
+            .setPreferredTextLanguage(choice.subtitle?.language ?: subtitles.takeIf { it.isNotBlank() && it != "off" })
+        (builder as? DefaultTrackSelector.Parameters.Builder)?.setTunnelingEnabled(tunneling && p.playbackParameters.speed == 1f)
         p.trackSelectionParameters = builder.build()
     }
 
@@ -1895,3 +1944,19 @@ data class TrackGroupSummary(
     val formats: List<Format>,
     val selectedIndex: Int?,
 )
+
+/** All tracks of these groups in one list, the way [TrackChoice] counts them. */
+private fun List<TrackGroupSummary>.options(): List<TrackOption> =
+    flatMap { group -> group.formats.map { TrackOption(it.language, it.label) } }
+
+private fun List<TrackGroupSummary>.flatIndex(groupIndex: Int, trackIndex: Int): Int =
+    take(groupIndex).sumOf { it.formats.size } + trackIndex
+
+private fun List<TrackGroupSummary>.at(flatIndex: Int): Pair<TrackGroupSummary, Int>? {
+    var left = flatIndex
+    forEach { group ->
+        if (left < group.formats.size) return group to left
+        left -= group.formats.size
+    }
+    return null
+}

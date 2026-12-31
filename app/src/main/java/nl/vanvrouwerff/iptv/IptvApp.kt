@@ -28,6 +28,7 @@ import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.remote.NetErrors
 import nl.vanvrouwerff.iptv.data.reminders.Reminders
 import nl.vanvrouwerff.iptv.data.repo.EpgRefreshWorker
+import nl.vanvrouwerff.iptv.data.repo.Housekeeping
 import nl.vanvrouwerff.iptv.data.repo.PlaylistRefreshScheduler
 import nl.vanvrouwerff.iptv.data.repo.PlaylistRefreshUseCase
 import nl.vanvrouwerff.iptv.data.series.NextUp
@@ -65,6 +66,7 @@ class IptvApp : Application(), ImageLoaderFactory {
             },
         )
     }
+    val housekeeping: Housekeeping by lazy { Housekeeping(database.channelDao()) }
     val seriesRepository: SeriesRepository by lazy { SeriesRepository(database.channelDao()) }
     val nextUp: NextUp by lazy { NextUp(database.channelDao(), settings, seriesRepository) }
     val watchedMarks: WatchedMarks by lazy { WatchedMarks(database.channelDao(), nextUp) }

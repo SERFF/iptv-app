@@ -349,6 +349,22 @@ interface ChannelDao {
     )
     suspend fun getProgressUpdatedAt(profileId: String, channelId: String): Long?
 
+    // Choices made in the player.
+
+    @Query("SELECT * FROM playback_choices WHERE profileId = :profileId")
+    suspend fun playbackChoices(profileId: String): List<PlaybackChoiceEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun savePlaybackChoice(choice: PlaybackChoiceEntity)
+
+    // Replayed programmes keep their position for as long as the archive has them.
+
+    @Query("SELECT DISTINCT channelId FROM watch_progress WHERE channelId LIKE :prefix || '%'")
+    suspend fun progressIdsStartingWith(prefix: String): List<String>
+
+    @Query("DELETE FROM watch_progress WHERE channelId IN (:ids)")
+    suspend fun deleteProgressOf(ids: List<String>)
+
     // Reminders.
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

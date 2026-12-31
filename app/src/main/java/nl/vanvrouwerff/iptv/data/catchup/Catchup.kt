@@ -21,6 +21,7 @@ import java.time.ZoneId
 object Catchup {
 
     const val ID_PREFIX = "catchup:"
+    private const val MAX_ARCHIVE_DAYS = 31
     private const val DAY_MS = 24L * 60 * 60 * 1000
 
     /** Server time zone per host; only successful lookups are kept, so an outage is retried. */
@@ -36,6 +37,33 @@ object Catchup {
             stopMs > startMs
 
     fun isCatchupId(id: String): Boolean = id.startsWith(ID_PREFIX)
+
+    /** A replayed programme, as its item id tells. */
+    data class Replay(val channelId: String, val startMs: Long, val stopMs: Long) {
+        val lengthMs: Long get() = stopMs - startMs
+    }
+
+    fun idOf(channelId: String, startMs: Long, stopMs: Long): String = "$ID_PREFIX$channelId:$startMs:$stopMs"
+
+    fun parseId(id: String): Replay? {
+        if (!isCatchupId(id)) return null
+        val parts = id.removePrefix(ID_PREFIX).split(':')
+        if (parts.size < 3) return null
+        val start = parts[parts.size - 2].toLongOrNull() ?: return null
+        val stop = parts.last().toLongOrNull() ?: return null
+        val channelId = parts.dropLast(2).joinToString(":")
+        return Replay(channelId, start, stop).takeIf { stop > start && channelId.isNotEmpty() }
+    }
+
+    /**
+     * Which of the replay [ids] are out of the archive, so their position is of no use any more.
+     * Of a channel that isn't in the catalogue (now) the archive is taken to be the longest usual.
+     */
+    fun expired(ids: List<String>, archiveDays: Map<String, Int>, now: Long): List<String> = ids.filter { id ->
+        val replay = parseId(id) ?: return@filter true
+        val days = archiveDays[replay.channelId]?.takeIf { it > 0 } ?: MAX_ARCHIVE_DAYS
+        replay.startMs < now - days * DAY_MS
+    }
 
     /**
      * Builds a playable item for the programme [startMs]..[stopMs] on [channel], or null when
@@ -56,7 +84,7 @@ object Catchup {
             serverZone = serverZone(source),
         )
         return Channel(
-            id = "$ID_PREFIX${channel.id}:$startMs",
+            id = idOf(channel.id, startMs, stopMs),
             name = "${channel.name} · $title",
             logoUrl = channel.logoUrl,
             groupTitle = channel.groupTitle,

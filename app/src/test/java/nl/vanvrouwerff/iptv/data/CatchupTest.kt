@@ -35,6 +35,23 @@ class CatchupTest {
     @Test fun notAvailableWithoutArchive() =
         assertFalse(Catchup.isAvailable(channel.copy(archiveDays = 0), start, start + hour, start + 5 * hour))
 
+    @Test fun idCanBeReadBack() {
+        val id = Catchup.idOf(channel.id, start, start + hour)
+        assertEquals(Catchup.Replay("xt-live:1359", start, start + hour), Catchup.parseId(id))
+        assertEquals(null, Catchup.parseId("xt-live:1359"))
+        assertEquals(null, Catchup.parseId("catchup:xt-live:1359:123"))
+    }
+
+    @Test fun positionIsKeptWhileInTheArchive() {
+        val id = Catchup.idOf(channel.id, start, start + hour)
+        val days = mapOf(channel.id to 3)
+        assertEquals(emptyList<String>(), Catchup.expired(listOf(id), days, start + 71 * hour))
+        assertEquals(listOf(id), Catchup.expired(listOf(id), days, start + 73 * hour))
+        // Not in the catalogue right now: that may be a hiccup at the provider.
+        assertEquals(emptyList<String>(), Catchup.expired(listOf(id), emptyMap(), start + 73 * hour))
+        assertEquals(listOf(id), Catchup.expired(listOf(id), emptyMap(), start + 32 * 24 * hour))
+    }
+
     @Test fun notAvailableForFutureProgramme() =
         assertFalse(Catchup.isAvailable(channel, start, start + hour, start - hour))
 }

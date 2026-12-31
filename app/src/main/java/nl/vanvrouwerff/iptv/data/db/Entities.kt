@@ -99,6 +99,17 @@ data class WatchProgressEntity(
     val updatedAt: Long,
 )
 
+/** Aspect ratio, audio and subtitles the viewer set for one channel, film or series. */
+@Entity(tableName = "playback_choices", primaryKeys = ["profileId", "itemKey"])
+data class PlaybackChoiceEntity(
+    val profileId: String,
+    val itemKey: String,
+    val aspect: String?,
+    val audio: String?,
+    val subtitle: String?,
+    val updatedAt: Long,
+)
+
 /**
  * Lightweight metadata cache for a series episode the user has started watching. Series
  * episodes don't live in the main `channels` table (which holds only live/VOD/series-meta),
