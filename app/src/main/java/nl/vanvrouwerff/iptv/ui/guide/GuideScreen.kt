@@ -51,6 +51,7 @@ import androidx.tv.foundation.PivotOffsets
 import androidx.tv.foundation.lazy.list.TvLazyColumn
 import androidx.tv.foundation.lazy.list.TvLazyRow
 import androidx.tv.foundation.lazy.list.itemsIndexed
+import androidx.tv.foundation.lazy.list.rememberTvLazyListState
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -72,8 +73,9 @@ import nl.vanvrouwerff.iptv.data.db.ProgrammeEntity
 import nl.vanvrouwerff.iptv.ui.theme.FocusStyle
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
 import nl.vanvrouwerff.iptv.ui.theme.tvFocus
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -118,16 +120,13 @@ fun GuideScreen(
                 )
                 if (!state.loading && state.fromMs > 0L) {
                     Spacer(Modifier.width(20.dp))
-                    Text(
-                        text = dayLabel(state.fromMs),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = IptvPalette.TextSecondary,
-                        maxLines = 1,
-                    )
-                    Spacer(Modifier.weight(1f))
+                    DayRow(fromMs = state.fromMs, now = now, onDay = vm::goToDay, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(12.dp))
                     TimeButton(stringResource(R.string.guide_earlier)) { vm.shiftWindow(-GuideViewModel.STEP_MS) }
                     Spacer(Modifier.width(8.dp))
                     TimeButton(stringResource(R.string.guide_now)) { vm.goToNow() }
+                    Spacer(Modifier.width(8.dp))
+                    TimeButton(stringResource(R.string.guide_tonight)) { vm.goToTonight() }
                     Spacer(Modifier.width(8.dp))
                     TimeButton(stringResource(R.string.guide_later)) { vm.shiftWindow(GuideViewModel.STEP_MS) }
                 }
@@ -306,20 +305,32 @@ private fun FocusedProgramme(focus: State<GuideFocus?>, now: Long, reminderKeys:
     }
 }
 
+/** One chip per day the guide covers; the day on screen is marked and kept in view. */
 @Composable
-private fun dayLabel(ms: Long): String {
-    val zone = java.time.ZoneId.systemDefault()
-    val day = java.time.Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
-    val today = java.time.LocalDate.now(zone)
-    val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
-    val name = when (day) {
-        today -> stringResource(R.string.guide_today)
-        today.minusDays(1) -> stringResource(R.string.guide_yesterday)
-        today.plusDays(1) -> stringResource(R.string.guide_tomorrow)
-        else -> SimpleDateFormat("EEEE d MMMM", Locale("nl", "NL")).format(Date(ms))
+private fun DayRow(fromMs: Long, now: Long, onDay: (LocalDate) -> Unit, modifier: Modifier = Modifier) {
+    val zone = ZoneId.systemDefault()
+    val today = GuideDays.dayOf(now, zone)
+    val shown = GuideDays.dayOf(fromMs, zone)
+    val days = remember(today) { GuideDays.around(today) }
+    val index = days.indexOf(shown)
+    val listState = rememberTvLazyListState((index - 1).coerceAtLeast(0))
+    LaunchedEffect(index) { if (index >= 0) listState.animateScrollToItem((index - 1).coerceAtLeast(0)) }
+    TvLazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = modifier) {
+        itemsIndexed(days, key = { _, day -> day.toEpochDay() }) { _, day ->
+            TimeButton(dayLabel(day, today), selected = day == shown) { onDay(day) }
+        }
     }
-    return "$name · $time"
 }
+
+@Composable
+private fun dayLabel(day: LocalDate, today: LocalDate): String = when (day) {
+    today -> stringResource(R.string.guide_today)
+    today.minusDays(1) -> stringResource(R.string.guide_yesterday)
+    today.plusDays(1) -> stringResource(R.string.guide_tomorrow)
+    else -> day.format(DayFormat)
+}
+
+private val DayFormat = DateTimeFormatter.ofPattern("EEE d MMM", Locale("nl", "NL"))
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable

@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
 import nl.vanvrouwerff.iptv.IptvApp
 import nl.vanvrouwerff.iptv.R
 import nl.vanvrouwerff.iptv.data.Channel
@@ -141,12 +143,16 @@ class GuideViewModel : ViewModel() {
         loadProgrammes()
     }
 
-    fun goToNow() {
-        val from = floorToHalfHour(System.currentTimeMillis())
-        if (from == _state.value.fromMs) return
-        _state.update { it.copy(fromMs = from, toMs = from + WINDOW_MS) }
-        loadProgrammes()
+    fun goToNow() = goTo(System.currentTimeMillis())
+
+    fun goToDay(day: LocalDate) = goTo(GuideDays.sameTimeOn(day, _state.value.fromMs, ZoneId.systemDefault()))
+
+    fun goToTonight() {
+        val zone = ZoneId.systemDefault()
+        goTo(GuideDays.evening(LocalDate.now(zone), zone))
     }
+
+    private fun goTo(ms: Long) = shiftWindow(floorToHalfHour(ms) - _state.value.fromMs)
 
     /** OK on a programme that has already ended (or started): replay it when the archive allows. */
     fun openPast(channel: Channel, programme: ProgrammeEntity) {
@@ -196,8 +202,8 @@ class GuideViewModel : ViewModel() {
         /** 3.5 hours: fills the screen at a readable scale without horizontal scrolling. */
         const val WINDOW_MS: Long = 7L * HALF_HOUR_MS
         const val STEP_MS: Long = 6L * HALF_HOUR_MS
-        const val MAX_BACK_MS: Long = 7L * 24 * 60 * 60 * 1000
-        const val MAX_FORWARD_MS: Long = 3L * 24 * 60 * 60 * 1000
+        const val MAX_BACK_MS: Long = GuideDays.BACK * 24L * 60 * 60 * 1000
+        const val MAX_FORWARD_MS: Long = GuideDays.FORWARD * 24L * 60 * 60 * 1000
         private const val MESSAGE_MS = 3_000L
 
         fun floorToHalfHour(ms: Long): Long = ms - ms % HALF_HOUR_MS

@@ -259,6 +259,7 @@
     <string name="phone_setup_received">Gegevens van je telefoon ontvangen. Kies Opslaan om te beginnen.</string>
     <string name="guide_earlier">◀ Eerder</string>
     <string name="guide_now">Nu</string>
+    <string name="guide_tonight">Vanavond</string>
     <string name="guide_later">Later ▶</string>
     <string name="guide_today">Vandaag</string>
     <string name="guide_yesterday">Gisteren</string>
