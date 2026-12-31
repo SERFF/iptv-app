@@ -87,7 +87,7 @@ fun GuideScreen(
     onPlayItem: (Channel) -> Unit,
     vm: GuideViewModel = viewModel(),
 ) {
-    LaunchedEffect(Unit) { vm.load() }
+    LaunchedEffect(Unit) { vm.watch() }
     LaunchedEffect(Unit) { vm.playRequests.collect { onPlayItem(it) } }
     val state by vm.state.collectAsState()
     BackHandler(enabled = true, onBack = onBack)

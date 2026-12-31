@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -17,6 +20,7 @@ import kotlinx.coroutines.withContext
 import nl.vanvrouwerff.iptv.IptvApp
 import nl.vanvrouwerff.iptv.R
 import nl.vanvrouwerff.iptv.data.Channel
+import nl.vanvrouwerff.iptv.data.Viewer
 import nl.vanvrouwerff.iptv.data.catchup.Catchup
 import nl.vanvrouwerff.iptv.data.db.ProgrammeEntity
 import nl.vanvrouwerff.iptv.data.live.LiveChannelIndex
@@ -37,6 +41,20 @@ data class GuideState(
     val reminderKeys: Set<String> = emptySet(),
 ) {
     val group: LiveGroup? get() = groups.getOrNull(groupIndex)
+
+    /** The same screen with a fresh channel list; the chosen category stays, also when it moved. */
+    fun withChannels(groups: List<LiveGroup>, numberById: Map<String, Int>): GuideState {
+        val title = group?.title
+        return copy(
+            loading = false,
+            groups = groups,
+            groupIndex = groups.indexOfFirst { it.title == title }.coerceAtLeast(0),
+            numberById = numberById,
+        )
+    }
+
+    /** Nothing of the previous viewer's guide may stay behind, not even for one frame. */
+    fun forNewViewer(): GuideState = GuideState(fromMs = fromMs, toMs = toMs, reminderKeys = reminderKeys)
 }
 
 class GuideViewModel : ViewModel() {
@@ -50,9 +68,15 @@ class GuideViewModel : ViewModel() {
     private val _playRequests = MutableSharedFlow<Channel>(extraBufferCapacity = 1)
     /** Catch-up items to hand to the player. */
     val playRequests: SharedFlow<Channel> = _playRequests.asSharedFlow()
-    private var loaded = false
 
     init {
+        // Runs while the guide is closed too, so it never opens on another profile's channels.
+        viewModelScope.launch {
+            app.viewer.collect {
+                programmesJob?.cancel()
+                _state.update { s -> s.forNewViewer() }
+            }
+        }
         viewModelScope.launch {
             app.reminders.all.collect { list ->
                 _state.update { s -> s.copy(reminderKeys = list.mapTo(HashSet()) { reminderKey(it.channelId, it.startMs) }) }
@@ -73,32 +97,39 @@ class GuideViewModel : ViewModel() {
         }
     }
 
-    fun load() {
-        if (loaded) return
-        loaded = true
-        viewModelScope.launch {
-            val index = withContext(Dispatchers.IO) {
-                LiveChannelIndex.load(
-                    dao = dao,
-                    profileId = app.activeProfileId.value,
-                    favoritesLabel = app.getString(R.string.channel_list_favorites),
-                    uncategorizedLabel = app.getString(R.string.channel_list_uncategorized),
-                    hideAdult = app.kidsMode.value,
-                )
-            }
-            val from = floorToHalfHour(System.currentTimeMillis())
-            _state.update {
-                it.copy(
-                    loading = false,
-                    groups = index.groups,
-                    groupIndex = 0,
-                    numberById = index.numberById,
-                    fromMs = from,
-                    toMs = from + WINDOW_MS,
-                )
-            }
-            loadProgrammes()
+    /**
+     * Keeps the channel list up to date for as long as the guide is open: it loads on opening and
+     * again when the profile, its kids setting, the favourites or the catalogue change.
+     */
+    suspend fun watch() {
+        resetWindow()
+        app.viewer.collectLatest { viewer ->
+            if (viewer == null) return@collectLatest
+            combine(
+                dao.observeFavoriteIds(viewer.profileId).distinctUntilChanged(),
+                app.settings.lastRefreshSuccessAt,
+            ) { _, _ -> }.collectLatest { reload(viewer) }
         }
+    }
+
+    private suspend fun reload(viewer: Viewer) {
+        val index = withContext(Dispatchers.IO) {
+            LiveChannelIndex.load(
+                dao = dao,
+                profileId = viewer.profileId,
+                favoritesLabel = app.getString(R.string.channel_list_favorites),
+                uncategorizedLabel = app.getString(R.string.channel_list_uncategorized),
+                hideAdult = viewer.isKids,
+            )
+        }
+        if (app.viewer.value != viewer) return
+        _state.update { it.withChannels(index.groups, index.numberById) }
+        loadProgrammes()
+    }
+
+    private fun resetWindow() {
+        val from = floorToHalfHour(System.currentTimeMillis())
+        _state.update { it.copy(fromMs = from, toMs = from + WINDOW_MS, programmesByKey = emptyMap()) }
     }
 
     /** Moves the time window by [deltaMs], within [MAX_BACK_MS] before and [MAX_FORWARD_MS] after now. */

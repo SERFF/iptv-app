@@ -1,6 +1,7 @@
 package nl.vanvrouwerff.iptv
 
 import nl.vanvrouwerff.iptv.data.AdultContent
+import nl.vanvrouwerff.iptv.data.Viewer
 import kotlinx.coroutines.flow.first
 import android.app.Application
 import coil.ImageLoader
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import nl.vanvrouwerff.iptv.data.ContentType
@@ -90,11 +92,16 @@ class IptvApp : Application(), ImageLoaderFactory {
         )
     }
 
+    /** The active profile together with its kids setting; null until both are known. */
+    val viewer: StateFlow<Viewer?> by lazy {
+        combine(settings.activeProfileId, database.profileDao().observeProfiles(), Viewer::of)
+            .distinctUntilChanged()
+            .stateIn(appScope, SharingStarted.Eagerly, null)
+    }
+
     /** True while the active profile is a kids profile. */
     val kidsMode: StateFlow<Boolean> by lazy {
-        combine(activeProfileId, database.profileDao().observeProfiles()) { id, profiles ->
-            profiles.firstOrNull { it.id == id }?.isKids == true
-        }.distinctUntilChanged().stateIn(appScope, SharingStarted.Eagerly, false)
+        viewer.mapNotNull { it?.isKids }.stateIn(appScope, SharingStarted.Eagerly, false)
     }
 
     /** The channel to open right after start-up, when the viewer asked for that and it still exists. */
