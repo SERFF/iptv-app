@@ -13,6 +13,10 @@ TMDB_BEARER_TOKEN=
 # Reports hold no user data; stream addresses and logins are filtered out.
 LENTRY_DSN=
 
+# Https address of the file that names the latest version; see docs/bijwerken.md.
+# Leave empty to turn the check off.
+UPDATE_URL=
+
 # Optional release signing. Without these, release builds are signed with the debug key.
 # RELEASE_STORE_FILE=keystore/release.jks
 # RELEASE_STORE_PASSWORD=

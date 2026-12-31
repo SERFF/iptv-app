@@ -21,6 +21,7 @@ device with API 29 or higher.
 - **Xtream Codes** accounts (live, VOD, series) via a typed Retrofit client.
 - Unified `Channel` model (`TV`, `MOVIE`, `SERIES`) so the rest of the app
   doesn't care where the data came from.
+- Headers per channel (`#EXTVLCOPT`, or behind the address) and catch-up for M3U playlists.
 - Local Room cache with ETag / Last-Modified awareness — refreshes fire only
   when the upstream playlist actually changed.
 - Manual refresh and optional scheduled nightly refresh via WorkManager.
@@ -33,7 +34,9 @@ device with API 29 or higher.
 - Now/Next from XMLTV EPG when the provider exposes it (for M3U: the guide named
   in `x-tvg-url`, also as `.gz`), plus a TV guide with
   reminders and replay for channels with an archive.
-- Reconnects by itself when a live stream drops or ends.
+- Reconnects by itself when a live stream drops or ends; if it stays down, offers the same
+  channel in another quality.
+- Pause live TV for up to half an hour and go on where you were (not for HLS streams).
 - Optionally opens straight on the channel you watched last.
 - Sleep timer (30, 60 or 90 minutes, or after this episode) that fades out and stops.
 - Add a channel to your favourites while watching it.
@@ -57,6 +60,10 @@ device with API 29 or higher.
   the other profiles; it is stored as a salted hash and locks after five wrong
   attempts.
 
+### Backup
+- Save profiles, favourites, watch progress and settings to your phone and put them back. The
+  provider login is left out unless you ask for it.
+
 ### TMDB enrichment (optional)
 - Posters, overviews, popularity ranking and a "Popular now" rail.
 - Entirely optional — without a TMDB token the feature silently disables and
@@ -67,6 +74,7 @@ device with API 29 or higher.
 - Adaptive playback with explicit audio-capability detection for the set-top
   box's HDMI audio path.
 - Configurable aspect ratio (Fit / Fill / Zoom).
+- Media session, so the assistant and the TV's own remote can pause and change channel.
 - Remote-friendly overlay panels for audio, subtitles and info, all reachable
   through the coloured remote buttons.
 
@@ -128,6 +136,11 @@ artwork are hidden.
 Set `LENTRY_DSN` in `local.properties` to the DSN of a Lentry or Sentry project
 to receive crashes and hangs. Leave it empty to send nothing. Reports carry no
 user data; stream addresses and logins are filtered out on the device.
+
+### Checking for a new version (optional)
+
+Set `UPDATE_URL` in `local.properties` to let the app look whether a newer version
+exists. It does not install anything yet; see [docs/bijwerken.md](docs/bijwerken.md).
 
 ## Installing on an Android TV device
 

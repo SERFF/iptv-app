@@ -20,6 +20,9 @@ val tmdbBearerToken: String = localProps.getProperty("TMDB_BEARER_TOKEN", "")
 // Where crash reports go; empty turns them off.
 val lentryDsn: String = localProps.getProperty("LENTRY_DSN", "").trim()
 
+// Tells which version is the latest, see docs/bijwerken.md; empty turns the check off.
+val updateUrl: String = localProps.getProperty("UPDATE_URL", "").trim()
+
 android {
     namespace = "nl.vanvrouwerff.iptv"
     compileSdk = 36
@@ -33,6 +36,7 @@ android {
 
         buildConfigField("String", "TMDB_BEARER_TOKEN", "\"$tmdbBearerToken\"")
         buildConfigField("String", "LENTRY_DSN", "\"$lentryDsn\"")
+        buildConfigField("String", "UPDATE_URL", "\"$updateUrl\"")
     }
 
     signingConfigs {

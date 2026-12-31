@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -69,8 +70,10 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import kotlinx.coroutines.launch
 import nl.vanvrouwerff.iptv.BuildConfig
 import nl.vanvrouwerff.iptv.R
+import nl.vanvrouwerff.iptv.data.update.UpdateCheck
 import nl.vanvrouwerff.iptv.data.xtream.XtreamAccount
 import nl.vanvrouwerff.iptv.data.remote.NetErrors
 import nl.vanvrouwerff.iptv.data.settings.SourceTestResult
@@ -517,6 +520,7 @@ private fun AboutSection() {
         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
         color = IptvPalette.TextPrimary,
     )
+    if (UpdateCheck.isAvailable) UpdateRow()
     // The TMDB disclaimer wording is dictated by their API terms of use.
     listOf(
         R.string.about_open_source,
@@ -524,6 +528,32 @@ private fun AboutSection() {
         R.string.about_tmdb_disclaimer,
         R.string.about_formuler_disclaimer,
     ).forEach { BodyText(stringResource(it)) }
+}
+
+@Composable
+private fun UpdateRow() {
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<UpdateCheck.Result?>(null) }
+    AppButton(
+        text = stringResource(if (checking) R.string.update_checking else R.string.update_check),
+        onClick = {
+            if (!checking) scope.launch {
+                checking = true
+                result = UpdateCheck.run()
+                checking = false
+            }
+        },
+    )
+    when (val r = result) {
+        null -> Unit
+        UpdateCheck.Result.UpToDate -> BodyText(stringResource(R.string.update_none))
+        UpdateCheck.Result.Failed -> BodyText(stringResource(R.string.update_failed))
+        is UpdateCheck.Result.Newer -> {
+            BodyText(stringResource(R.string.update_newer, r.version.versionName))
+            if (r.version.notes.isNotBlank()) BodyText(r.version.notes)
+        }
+    }
 }
 
 @Composable

@@ -355,6 +355,11 @@
     <string name="player_banner_next_at">%1$s  %2$s</string>
     <string name="settings_section_profiles">Profielen</string>
     <string name="settings_last_refresh">Laatst bijgewerkt: %1$s</string>
+    <string name="update_check">Zoek een nieuwe versie</string>
+    <string name="update_checking">Bezig met zoeken…</string>
+    <string name="update_none">Je hebt de nieuwste versie.</string>
+    <string name="update_newer">Versie %1$s is beschikbaar.</string>
+    <string name="update_failed">Controleren lukt nu niet. Probeer het later opnieuw.</string>
     <string name="about_version">IPTV Player %1$s</string>
     <string name="pin_repeat">Herhaal de pincode</string>
     <string name="pin_mismatch">De codes waren niet gelijk. Kies opnieuw.</string>
