@@ -62,7 +62,7 @@ class IptvApp : Application(), ImageLoaderFactory {
     }
     val seriesRepository: SeriesRepository by lazy { SeriesRepository(database.channelDao()) }
     val nextUp: NextUp by lazy { NextUp(database.channelDao(), settings, seriesRepository) }
-    val reminders: Reminders by lazy { Reminders(database.channelDao(), appScope) { kidsMode.value } }
+    val reminders: Reminders by lazy { Reminders(database.channelDao(), appScope, viewer) }
     val tmdbPopular: TmdbPopularRepository by lazy {
         TmdbPopularRepository(database.channelDao())
     }

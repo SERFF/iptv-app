@@ -327,14 +327,17 @@ interface ChannelDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReminder(reminder: ReminderEntity)
 
-    @Query("DELETE FROM reminders WHERE channelId = :channelId AND startMs = :startMs")
-    suspend fun deleteReminder(channelId: String, startMs: Long)
+    @Query("DELETE FROM reminders WHERE profileId = :profileId AND channelId = :channelId AND startMs = :startMs")
+    suspend fun deleteReminder(profileId: String, channelId: String, startMs: Long)
 
-    @Query("SELECT * FROM reminders ORDER BY startMs")
-    fun observeReminders(): Flow<List<ReminderEntity>>
+    @Query("SELECT * FROM reminders WHERE profileId = :profileId ORDER BY startMs")
+    fun observeReminders(profileId: String): Flow<List<ReminderEntity>>
 
-    @Query("SELECT * FROM reminders WHERE startMs <= :dueBy AND startMs >= :notBefore ORDER BY startMs LIMIT 1")
-    suspend fun nextDueReminder(dueBy: Long, notBefore: Long): ReminderEntity?
+    @Query(
+        "SELECT * FROM reminders WHERE profileId = :profileId " +
+            "AND startMs <= :dueBy AND startMs >= :notBefore ORDER BY startMs",
+    )
+    suspend fun dueReminders(profileId: String, dueBy: Long, notBefore: Long): List<ReminderEntity>
 
     @Query("DELETE FROM reminders WHERE startMs < :before")
     suspend fun deleteRemindersBefore(before: Long)

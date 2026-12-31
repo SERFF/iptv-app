@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WatchlistEntity::class,
         ReminderEntity::class,
     ],
-    version = 17,
+    version = 18,
     exportSchema = true,
 )
 abstract class IptvDatabase : RoomDatabase() {
@@ -80,6 +80,32 @@ abstract class IptvDatabase : RoomDatabase() {
          * v13 → v14: films/series have one list ("Mijn lijst" = favourites). Everything the
          * user saved in "Bewaar voor later" moves into it, appended in the order it was saved.
          */
+        /**
+         * v17 → v18: reminders per profile. Until now every profile got all of them, so each
+         * existing profile keeps a copy.
+         */
+        internal val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE reminders_new (" +
+                        "profileId TEXT NOT NULL, " +
+                        "channelId TEXT NOT NULL, " +
+                        "startMs INTEGER NOT NULL, " +
+                        "stopMs INTEGER NOT NULL, " +
+                        "title TEXT NOT NULL, " +
+                        "channelName TEXT NOT NULL, " +
+                        "PRIMARY KEY(profileId, channelId, startMs))",
+                )
+                db.execSQL(
+                    "INSERT INTO reminders_new (profileId, channelId, startMs, stopMs, title, channelName) " +
+                        "SELECT p.id, r.channelId, r.startMs, r.stopMs, r.title, r.channelName " +
+                        "FROM reminders r CROSS JOIN profiles p",
+                )
+                db.execSQL("DROP TABLE reminders")
+                db.execSQL("ALTER TABLE reminders_new RENAME TO reminders")
+            }
+        }
+
         /** v16 → v17: kids profiles. */
         private val MIGRATION_16_17 = object : Migration(16, 17) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -316,6 +342,7 @@ abstract class IptvDatabase : RoomDatabase() {
                         MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
                         MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
                         MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
+                        MIGRATION_17_18,
                     )
                     .addCallback(object : RoomDatabase.Callback() {
                         // Fresh installs skip migrations entirely — Room just builds tables

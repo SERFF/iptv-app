@@ -184,12 +184,13 @@ data class TmdbPopularCacheEntity(
     val fetchedAt: Long,
 )
 
-/** A programme the user wants to be reminded of, one minute before it starts. */
+/** A programme this profile wants to be reminded of, one minute before it starts. */
 @Entity(
     tableName = "reminders",
-    primaryKeys = ["channelId", "startMs"],
+    primaryKeys = ["profileId", "channelId", "startMs"],
 )
 data class ReminderEntity(
+    val profileId: String,
     val channelId: String,
     val startMs: Long,
     val stopMs: Long,
