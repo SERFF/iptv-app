@@ -318,6 +318,8 @@
     <string name="net_http_error">Je provider gaf een onverwacht antwoord (fout %1$d).</string>
     <string name="net_bad_data">Je provider stuurde gegevens die de app niet kan lezen. Controleer je gebruikersnaam en wachtwoord.</string>
     <string name="net_interrupted">De verbinding met je provider viel weg.</string>
+    <string name="refresh_partial_channels">De zenders konden niet worden bijgewerkt. Je ziet de vorige lijst.</string>
+    <string name="refresh_partial_more">Niet alles kon worden bijgewerkt. Daarvan zie je de vorige lijst.</string>
     <string name="refresh_partial_movies">De films konden niet worden bijgewerkt. Je ziet de vorige lijst.</string>
     <string name="refresh_partial_series">De series konden niet worden bijgewerkt. Je ziet de vorige lijst.</string>
     <string name="refresh_partial_both">Films en series konden niet worden bijgewerkt. Je ziet de vorige lijst.</string>

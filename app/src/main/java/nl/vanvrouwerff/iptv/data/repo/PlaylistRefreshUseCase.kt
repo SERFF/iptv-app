@@ -167,8 +167,13 @@ class PlaylistRefreshUseCase(
         Log.i(TAG, "Built ${channels.size} entities + ${categories.size} categories in ${t1 - t0}ms")
 
         _progress.value = ImportProgress(ImportProgress.Stage.Saving, channels.size)
-        // Keep what we have for a type that failed, unless it belongs to another source.
-        val keep = if (newSource) emptyList() else snapshot.failedTypes.keys.map { it.name }
+        val emptied = if (newSource) emptySet() else emptiedTypes(
+            stored = dao.storedTypes(),
+            delivered = snapshot.channels.mapTo(HashSet()) { it.type },
+        )
+        val notUpdated = snapshot.failedTypes.keys + emptied
+        // Keep what we have for those, unless it belongs to another source.
+        val keep = if (newSource) emptyList() else notUpdated.map { it.name }
         dao.replaceAll(channels, categories, keepTypes = keep, newSource = newSource)
         if (newSource) {
             dao.clearProgrammes()
@@ -179,11 +184,13 @@ class PlaylistRefreshUseCase(
 
         // Commit the catalogue + validators now so a crash during the EPG write doesn't
         // force a full re-fetch on next launch.
-        settings.savePlaylistValidators(snapshot.etag, snapshot.lastModified)
+        // Without validators after an incomplete answer: "not modified" would make it permanent.
+        if (notUpdated.isEmpty()) settings.savePlaylistValidators(snapshot.etag, snapshot.lastModified)
+        else settings.savePlaylistValidators(null, null)
         settings.markRefreshSuccess()
         settings.setCatalogueVersion(CATALOGUE_VERSION)
         settings.setCatalogueSource(source.fingerprint())
-        if (snapshot.failedTypes.isNotEmpty()) _lastError.value = describePartial(snapshot.failedTypes.keys)
+        if (notUpdated.isNotEmpty()) _lastError.value = describePartial(notUpdated)
         onCatalogueReady()
 
         storeProgrammes(snapshot.programmes, snapshot.programmesComplete)
@@ -197,5 +204,12 @@ class PlaylistRefreshUseCase(
         const val EPG_MAX_AGE_MS: Long = 6L * 3_600_000L
         /** Past programmes kept for catch-up; matches how far back the guide goes. */
         private const val EPG_HISTORY_MS: Long = 8L * 24 * 3_600_000L
+
+        /**
+         * Types we have, but of which the source suddenly delivers nothing. That is nearly always
+         * a hiccup at the provider: a valid, empty answer.
+         */
+        internal fun emptiedTypes(stored: Collection<String>, delivered: Set<ContentType>): Set<ContentType> =
+            ContentType.entries.filterTo(LinkedHashSet()) { it.name in stored && it !in delivered }
     }
 }

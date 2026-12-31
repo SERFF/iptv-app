@@ -50,7 +50,9 @@ class IptvApp : Application(), ImageLoaderFactory {
             describePartial = { types ->
                 getString(
                     when {
+                        types.size > 1 && ContentType.TV in types -> R.string.refresh_partial_more
                         types.size > 1 -> R.string.refresh_partial_both
+                        ContentType.TV in types -> R.string.refresh_partial_channels
                         ContentType.MOVIE in types -> R.string.refresh_partial_movies
                         else -> R.string.refresh_partial_series
                     },

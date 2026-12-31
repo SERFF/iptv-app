@@ -86,6 +86,9 @@ interface ChannelDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategories(categories: List<CategoryEntity>)
 
+    @Query("SELECT DISTINCT type FROM channels")
+    suspend fun storedTypes(): List<String>
+
     @Query("SELECT id, type, addedAt FROM channels")
     suspend fun getAddedAtSnapshot(): List<ChannelAddedAtRow>
 
@@ -101,7 +104,7 @@ interface ChannelDao {
     fun observeRecentlyAdded(type: String, cutoff: Long, limit: Int = 30): Flow<List<ChannelEntity>>
 
     /**
-     * Replaces the catalogue. Rows of [keepTypes] are left alone (their download failed). With
+     * Replaces the catalogue. Rows of [keepTypes] are left alone (nothing usable came in for them). With
      * [newSource] nothing counts as "new": it is a different catalogue, not an update.
      */
     @Transaction
