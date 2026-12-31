@@ -1,8 +1,11 @@
 package nl.vanvrouwerff.iptv
 
-import nl.vanvrouwerff.iptv.data.AdultContent
+import nl.vanvrouwerff.iptv.data.ContentFilter
 import nl.vanvrouwerff.iptv.data.Viewer
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -104,6 +107,9 @@ class IptvApp : Application(), ImageLoaderFactory {
             .stateIn(appScope, SharingStarted.Eagerly, null)
     }
 
+    /** What the active profile may see. Emits nothing until the profile is known. */
+    val contentFilter: Flow<ContentFilter> by lazy { viewer.filterNotNull().map { it.filter }.distinctUntilChanged() }
+
     /** True while the active profile is a kids profile. */
     val kidsMode: StateFlow<Boolean> by lazy {
         viewer.mapNotNull { it?.isKids }.stateIn(appScope, SharingStarted.Eagerly, false)
@@ -115,8 +121,8 @@ class IptvApp : Application(), ImageLoaderFactory {
         val profileId = settings.activeProfileId.first()
         val id = settings.recentChannelIds(profileId).first().firstOrNull() ?: return null
         val channel = database.channelDao().getChannelById(id) ?: return null
-        val kids = database.profileDao().getProfile(profileId)?.isKids == true
-        return id.takeUnless { kids && AdultContent.isAdultCategory(channel.groupTitle) }
+        val profile = database.profileDao().getProfile(profileId) ?: return null
+        return id.takeIf { ContentFilter.of(profile).allows(ContentType.TV, channel.groupTitle) }
     }
 
     override fun onCreate() {

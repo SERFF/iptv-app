@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import nl.vanvrouwerff.iptv.IptvApp
+import nl.vanvrouwerff.iptv.data.AdultContent
+import nl.vanvrouwerff.iptv.data.ContentFilter
+import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.db.IptvDatabase
 import nl.vanvrouwerff.iptv.data.db.ProfileEntity
 
@@ -39,6 +42,7 @@ data class ProfileRow(
     val colorArgb: Int,
     val avatarEmoji: String?,
     val isKids: Boolean,
+    val allowedCategories: Set<String>,
     val isActive: Boolean,
     val isDefault: Boolean,
 )
@@ -56,6 +60,8 @@ data class EditingState(
     val colorArgb: Int,
     val avatarEmoji: String? = null,
     val isKids: Boolean = false,
+    /** See [ContentFilter]; empty = no choice made. */
+    val allowedCategories: Set<String> = emptySet(),
 ) {
     val isNew: Boolean get() = id == null
 }
@@ -86,6 +92,7 @@ class ProfilesViewModel : ViewModel() {
                         colorArgb = p.colorArgb,
                         avatarEmoji = p.avatarEmoji,
                         isKids = p.isKids,
+                        allowedCategories = ContentFilter.parse(p.allowedCategories),
                         isActive = p.id == activeId,
                         isDefault = p.id == IptvDatabase.DEFAULT_PROFILE_ID,
                     )
@@ -137,6 +144,7 @@ class ProfilesViewModel : ViewModel() {
                     colorArgb = row.colorArgb,
                     avatarEmoji = row.avatarEmoji,
                     isKids = row.isKids,
+                    allowedCategories = row.allowedCategories,
                 ),
             )
         }
@@ -160,6 +168,28 @@ class ProfilesViewModel : ViewModel() {
 
     fun updateDraftKids(kids: Boolean) {
         _state.update { it.copy(editing = it.editing?.copy(isKids = kids)) }
+    }
+
+    /** Categories to choose from per type. Adult ones are not offered: a kids profile never shows them. */
+    val categories: StateFlow<Map<ContentType, List<String>>> = combine(
+        ContentType.entries.map { type ->
+            app.database.channelDao().observeGroupTitlesByType(type.name).map { titles ->
+                type to titles.filterNotNull().filterNot(AdultContent::isAdultCategory)
+            }
+        },
+    ) { it.toMap() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    fun toggleDraftCategory(type: ContentType, category: String) {
+        val key = ContentFilter.key(type, category)
+        _state.update { s ->
+            val draft = s.editing ?: return@update s
+            val allowed = if (key in draft.allowedCategories) draft.allowedCategories - key else draft.allowedCategories + key
+            s.copy(editing = draft.copy(allowedCategories = allowed))
+        }
+    }
+
+    fun clearDraftCategories() {
+        _state.update { it.copy(editing = it.editing?.copy(allowedCategories = emptySet())) }
     }
 
     fun saveEditing() {
@@ -186,6 +216,7 @@ class ProfilesViewModel : ViewModel() {
                         createdAt = System.currentTimeMillis(),
                         avatarEmoji = draft.avatarEmoji,
                         isKids = draft.isKids,
+                        allowedCategories = ContentFilter.format(draft.allowedCategories),
                     ),
                 )
             } else {
@@ -196,7 +227,13 @@ class ProfilesViewModel : ViewModel() {
                 // createdAt from the stored row so the list ordering stays stable.
                 val stored = profileDao.getProfile(draft.id!!) ?: return@launch
                 profileDao.upsert(
-                    stored.copy(name = name, colorArgb = draft.colorArgb, avatarEmoji = draft.avatarEmoji, isKids = draft.isKids),
+                    stored.copy(
+                        name = name,
+                        colorArgb = draft.colorArgb,
+                        avatarEmoji = draft.avatarEmoji,
+                        isKids = draft.isKids,
+                        allowedCategories = ContentFilter.format(draft.allowedCategories),
+                    ),
                 )
             }
             _state.update { it.copy(editing = null) }

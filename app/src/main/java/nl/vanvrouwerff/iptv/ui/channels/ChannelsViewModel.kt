@@ -31,11 +31,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nl.vanvrouwerff.iptv.IptvApp
-import nl.vanvrouwerff.iptv.data.AdultContent
+import nl.vanvrouwerff.iptv.data.ContentFilter
 import nl.vanvrouwerff.iptv.data.repo.PlaylistRefreshUseCase
 import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.DisplayNames
+import nl.vanvrouwerff.iptv.data.db.ContinueWatchingEpisodeRow
 import nl.vanvrouwerff.iptv.data.db.WatchedEpisodeEntity
 import nl.vanvrouwerff.iptv.data.db.toDomain
 import nl.vanvrouwerff.iptv.data.search.SearchRanking
@@ -355,6 +356,7 @@ class ChannelsViewModel : ViewModel() {
         val ids: Array<String>,
         val names: Array<String>,
         val types: Array<String>,
+        val groups: Array<String?>,
     )
 
     private val searchIndexFlow: StateFlow<SearchIndex?> =
@@ -363,10 +365,13 @@ class ChannelsViewModel : ViewModel() {
         .debounce { if (searchIndexReady) 500L else 0L }
         .map {
             val rows = dao.searchIndexRows()
+            // Every row brings its own copy of the category name; keep one of each.
+            val names = HashMap<String, String>()
             SearchIndex(
                 ids = Array(rows.size) { i -> rows[i].id },
                 names = Array(rows.size) { i -> SearchRanking.normalize(DisplayNames.clean(rows[i].name)) },
                 types = Array(rows.size) { i -> rows[i].type },
+                groups = Array(rows.size) { i -> rows[i].groupTitle?.let { names.getOrPut(it) { it } } },
             ).also { searchIndexReady = true }
         }
         .flowOn(Dispatchers.IO)
@@ -375,7 +380,11 @@ class ChannelsViewModel : ViewModel() {
     private suspend fun runSearch(index: SearchIndex, query: String): List<Channel> {
         val parsed = SearchRanking.Query(query)
         if (parsed.isEmpty) return emptyList()
+        val filter = app.contentFilter.first()
+        val types = ContentType.entries.associateBy { it.name }
         val hits = index.ids.indices
+            // Before the cap per type, or hidden titles would push out the ones that may be shown.
+            .filter { i -> !filter.isKids || types[index.types[i]]?.let { filter.allows(it, index.groups[i]) } == true }
             .mapNotNull { i -> SearchRanking.score(index.names[i], parsed)?.let { score -> i to score } }
             .groupBy { (i, _) -> index.types[i] }
             .values
@@ -385,7 +394,7 @@ class ChannelsViewModel : ViewModel() {
         val byId = hits.chunked(500)
             .flatMap { dao.getChannelsByIds(it) }
             .associateBy { it.id }
-        return AdultContent.filterChannels(hits.mapNotNull { byId[it]?.toDomain() }, app.kidsMode.value) { it.groupTitle }
+        return hits.mapNotNull { byId[it]?.toDomain() }
     }
 
     private suspend fun searchProgrammes(query: String): List<ProgrammeHit> {
@@ -437,8 +446,12 @@ class ChannelsViewModel : ViewModel() {
 
     private val channelsByType: Map<ContentType, StateFlow<List<Channel>>> =
         ContentType.values().associateWith { type ->
-            combine(dao.observeChannelsByType(type.name, limitFor(type)), app.kidsMode) { rows, kids ->
-                AdultContent.filterChannels(rows.map { it.toDomain() }.distinctBy { it.id }, kids) { it.groupTitle }
+            app.contentFilter.flatMapLatest { filter ->
+                // In SQL where possible: past the row limit a ticked category would go missing.
+                val groups = filter.tickedOf(type)?.takeIf { it.size <= MAX_GROUPS_IN_QUERY }
+                val rows = if (groups == null) dao.observeChannelsByType(type.name, limitFor(type))
+                else dao.observeChannelsInGroups(type.name, groups, limitFor(type))
+                rows.map { list -> filter.filter(list.map { it.toDomain() }.distinctBy { it.id }) }
             }
                 .onStart {
                     withTimeoutOrNull(LOAD_TURN_TIMEOUT_MS) { typesLoaded.first { it >= LOAD_ORDER.indexOf(type) } }
@@ -450,8 +463,8 @@ class ChannelsViewModel : ViewModel() {
 
     private val categoriesByType: Map<ContentType, StateFlow<List<String>>> =
         ContentType.values().associateWith { type ->
-            combine(dao.observeCategoriesByType(type.name), app.kidsMode) { rows, kids ->
-                rows.map { it.name }.distinct().filterNot { kids && AdultContent.isAdultCategory(it) }
+            combine(dao.observeCategoriesByType(type.name), app.contentFilter) { rows, filter ->
+                rows.map { it.name }.distinct().filter { filter.allows(type, it) }
             }
                 .flowOn(Dispatchers.Default)
                 .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -480,12 +493,12 @@ class ChannelsViewModel : ViewModel() {
         // "Nieuw in je catalogus": observe channels added in the last 14 days. Window is
         // computed once at subscription — fine since the rail is informative, not strict.
         val cutoff = System.currentTimeMillis() - RECENTLY_ADDED_WINDOW_MS
-        selectedTypeFlow
-            .flatMapLatest { type ->
-                combine(
-                    dao.observeRecentlyAdded(type = type.name, cutoff = cutoff, limit = RECENTLY_ADDED_LIMIT),
-                    app.kidsMode,
-                ) { rows, kids -> AdultContent.filterChannels(rows.map { it.toDomain() }, kids) { it.groupTitle } }
+        combine(selectedTypeFlow, app.contentFilter, ::Pair)
+            .flatMapLatest { (type, filter) ->
+                val groups = filter.tickedOf(type)?.takeIf { it.size <= MAX_GROUPS_IN_QUERY }
+                val rows = if (groups == null) dao.observeRecentlyAdded(type.name, cutoff, RECENTLY_ADDED_LIMIT)
+                else dao.observeRecentlyAddedInGroups(type.name, groups, cutoff, RECENTLY_ADDED_LIMIT)
+                rows.map { list -> filter.filter(list.map { it.toDomain() }) }
             }
             .flowOn(Dispatchers.Default)
             .onEach { items -> _state.update { it.copy(recentlyAdded = items) } }
@@ -609,7 +622,11 @@ class ChannelsViewModel : ViewModel() {
                     finishThresholdMs = CONTINUE_FINISH_THRESHOLD_MS,
                     limit = CONTINUE_LIMIT,
                 ),
-            ) { movieRows, episodeRows -> movieRows to episodeRows }
+                app.contentFilter,
+            ) { movieRows, episodeRows, filter ->
+                movieRows.filter { filter.allows(ContentType.MOVIE, it.channel.groupTitle) } to
+                    allowedEpisodes(episodeRows, filter)
+            }
         }.map { (movieRows, episodeRows) ->
             val progress = mutableMapOf<String, Float>()
             val items = buildList<Pair<Channel, Long>> {
@@ -876,9 +893,24 @@ class ChannelsViewModel : ViewModel() {
                 val tmdb = runCatching { fetchTmdb() }.getOrDefault(emptyList())
                 if (tmdb.isEmpty()) return@collectLatest
                 val newIds = withContext(Dispatchers.Default) { match(tmdb, channels) }.map { it.id }
-                runCatching { app.tmdbPopular.writeMatchedIds(cacheKey, newIds) }
+                // The cache is shared: a kids profile with a few categories would empty it for the others.
+                if (!app.contentFilter.first().onlyTicked) {
+                    runCatching { app.tmdbPopular.writeMatchedIds(cacheKey, newIds) }
+                }
                 idsFlow.value = newIds
             }
+        }
+    }
+
+    /** An episode only knows its series; the category is that of the series in the catalogue. */
+    private suspend fun allowedEpisodes(
+        rows: List<ContinueWatchingEpisodeRow>,
+        filter: ContentFilter,
+    ): List<ContinueWatchingEpisodeRow> {
+        if (!filter.isKids || rows.isEmpty()) return rows
+        val series = dao.getChannelsByIds(rows.map { it.episode.seriesChannelId }.distinct()).associateBy { it.id }
+        return rows.filter { row ->
+            series[row.episode.seriesChannelId]?.let { filter.allows(ContentType.SERIES, it.groupTitle) } == true
         }
     }
 
@@ -891,6 +923,8 @@ class ChannelsViewModel : ViewModel() {
 
     private companion object {
         const val SEARCH_LIMIT_PER_TYPE = 60
+        /** SQLite on Android 10 takes at most 999 values in one query. */
+        const val MAX_GROUPS_IN_QUERY = 900
         const val MIN_PROGRAMME_QUERY = 3
         const val PROGRAMME_QUERY_LIMIT = 200
         const val PROGRAMME_RESULTS = 6

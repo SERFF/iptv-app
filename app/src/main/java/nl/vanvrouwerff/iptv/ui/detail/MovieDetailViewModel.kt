@@ -229,6 +229,7 @@ class MovieDetailViewModel : ViewModel() {
             excludeChannelId = channel.id,
             dao = dao,
             languages = settings.preferredLanguages(),
+            filter = app.contentFilter.first(),
         )
         Log.i(
             TAG,

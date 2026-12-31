@@ -287,6 +287,14 @@
     <string name="settings_pin_body">Met een pincode kan een kind niet bij Instellingen of de andere profielen. Zet bij het kinderprofiel zelf ‘Kinderprofiel’ aan.</string>
     <string name="settings_pin_remove">Pincode verwijderen</string>
     <string name="profiles_kids_label">Kinderprofiel</string>
+    <string name="profiles_categories_all">Categorieën kiezen: alles behalve volwassenen</string>
+    <plurals name="profiles_categories_some">
+        <item quantity="one">Categorieën kiezen: %1$d toegestaan</item>
+        <item quantity="other">Categorieën kiezen: %1$d toegestaan</item>
+    </plurals>
+    <string name="profiles_categories_body">Vink aan wat dit profiel mag zien. Zodra je iets aanvinkt, zijn alle andere categorieën verborgen, ook bij films en series.</string>
+    <string name="profiles_categories_clear">Alles uitvinken</string>
+    <string name="profiles_categories_done">Klaar</string>
     <string name="profiles_kids_body">Verbergt categorieën voor volwassenen. Wisselen van profiel vraagt de pincode.</string>
     <string name="channels_empty_hint">De bron gaf geen zenders, films of series terug. Controleer de gegevens of vernieuw nog eens.</string>
     <string name="channels_load_failed">De catalogus kon niet worden geladen</string>

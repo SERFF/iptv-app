@@ -121,7 +121,7 @@ class GuideViewModel : ViewModel() {
                 profileId = viewer.profileId,
                 favoritesLabel = app.getString(R.string.channel_list_favorites),
                 uncategorizedLabel = app.getString(R.string.channel_list_uncategorized),
-                hideAdult = viewer.isKids,
+                filter = viewer.filter,
             )
         }
         if (app.viewer.value != viewer) return

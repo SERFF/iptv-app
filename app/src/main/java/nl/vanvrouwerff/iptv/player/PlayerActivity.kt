@@ -407,10 +407,7 @@ class PlayerActivity : ComponentActivity() {
             scopeType != null -> dao.playableByType(scopeType)
             else -> emptyList()
         }
-        return nl.vanvrouwerff.iptv.data.AdultContent.filterChannels(
-            rows.map { it.toDomain() }.filter { it.streamUrl != null },
-            IptvApp.get().kidsMode.value,
-        ) { it.groupTitle }
+        return IptvApp.get().contentFilter.first().filter(rows.map { it.toDomain() }.filter { it.streamUrl != null })
     }
 
     override fun onStart() {
@@ -1078,6 +1075,7 @@ class PlayerActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             val ch = withContext(Dispatchers.IO) { dao.getChannelsByIds(listOf(id)) }.firstOrNull()?.toDomain() ?: return@launch
+            if (!IptvApp.get().contentFilter.first().allows(ch)) return@launch
             channels = listOf(ch)
             playChannel(0)
             showBanner(ch)
@@ -1149,7 +1147,7 @@ class PlayerActivity : ComponentActivity() {
                     profileId = IptvApp.get().activeProfileId.value,
                     favoritesLabel = getString(R.string.channel_list_favorites),
                     uncategorizedLabel = getString(R.string.channel_list_uncategorized),
-                    hideAdult = IptvApp.get().kidsMode.value,
+                    filter = IptvApp.get().contentFilter.first(),
                 )
             }
             val built = Triple(

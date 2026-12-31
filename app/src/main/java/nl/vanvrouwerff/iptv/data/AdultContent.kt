@@ -13,7 +13,4 @@ object AdultContent {
         val lower = name.lowercase()
         return keywords.any { it in lower }
     }
-
-    fun <T> filterChannels(items: List<T>, hide: Boolean, group: (T) -> String?): List<T> =
-        if (!hide) items else items.filterNot { isAdultCategory(group(it)) }
 }

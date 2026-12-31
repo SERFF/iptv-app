@@ -13,8 +13,8 @@ class ViewerTest {
     @Test
     fun `takes the kids setting of the active profile`() {
         val profiles = listOf(profile("ouder", false), profile("kind", true))
-        assertEquals(Viewer("ouder", false), Viewer.of("ouder", profiles))
-        assertEquals(Viewer("kind", true), Viewer.of("kind", profiles))
+        assertEquals(Viewer("ouder", ContentFilter(false)), Viewer.of("ouder", profiles))
+        assertEquals(Viewer("kind", ContentFilter(true)), Viewer.of("kind", profiles))
     }
 
     @Test

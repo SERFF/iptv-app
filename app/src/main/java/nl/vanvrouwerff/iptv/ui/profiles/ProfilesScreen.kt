@@ -57,6 +57,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.res.pluralStringResource
+import nl.vanvrouwerff.iptv.data.ContentFilter
+import nl.vanvrouwerff.iptv.data.ContentType
+import nl.vanvrouwerff.iptv.data.DisplayNames
 import nl.vanvrouwerff.iptv.ui.components.AppButton
 import nl.vanvrouwerff.iptv.ui.components.AppIconButton
 import nl.vanvrouwerff.iptv.ui.components.ButtonTone
@@ -83,6 +87,7 @@ fun ProfilesScreen(
     val settings = nl.vanvrouwerff.iptv.IptvApp.get().settings
     val pinSet by settings.parentalPinSet.collectAsState(initial = true)
     var choosingPin by remember { mutableStateOf(false) }
+    var pickingCategories by remember { mutableStateOf(false) }
     LaunchedEffect(state.loading, state.editing == null, pendingDelete == null, choosingPin) {
         if (!state.loading && state.editing == null && pendingDelete == null && !choosingPin) {
             androidx.compose.runtime.withFrameNanos { }
@@ -117,7 +122,18 @@ fun ProfilesScreen(
 
                 val defaultNameFormat = stringResource(R.string.profiles_default_new_name)
                 val editing = state.editing
-                if (editing != null) {
+                if (editing != null && pickingCategories) {
+                    val categories by vm.categories.collectAsState()
+                    BackHandler(enabled = true) { pickingCategories = false }
+                    CategoryPickPanel(
+                        categories = categories,
+                        allowed = editing.allowedCategories,
+                        onToggle = vm::toggleDraftCategory,
+                        onClear = vm::clearDraftCategories,
+                        onDone = { pickingCategories = false },
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
+                } else if (editing != null) {
                     // Edit mode takes over the body: hiding the TvLazyColumn avoids the
                     // focus tug-of-war where the lazy column kept D-pad focus trapped on
                     // the "Add profile" / "Rename" button that opened the panel, so the
@@ -129,6 +145,7 @@ fun ProfilesScreen(
                         onColor = vm::updateDraftColor,
                         onEmoji = vm::updateDraftEmoji,
                         onKids = vm::updateDraftKids,
+                        onPickCategories = { pickingCategories = true },
                         onCancel = vm::cancelEditing,
                         onSave = {
                             choosingPin = editing.isKids && !pinSet
@@ -326,6 +343,7 @@ private fun EditingPanel(
     onColor: (Int) -> Unit,
     onEmoji: (String?) -> Unit,
     onKids: (Boolean) -> Unit,
+    onPickCategories: () -> Unit,
     onCancel: () -> Unit,
     onSave: () -> Unit,
     modifier: Modifier = Modifier,
@@ -405,8 +423,18 @@ private fun EditingPanel(
             body = stringResource(R.string.profiles_kids_body),
             checked = editing.isKids,
             onToggle = { onKids(!editing.isKids) },
-            modifier = Modifier.focusProperties { down = saveFocus },
+            modifier = if (editing.isKids) Modifier else Modifier.focusProperties { down = saveFocus },
         )
+        if (editing.isKids) {
+            AppButton(
+                text = if (editing.allowedCategories.isEmpty()) stringResource(R.string.profiles_categories_all)
+                else pluralStringResource(
+                    R.plurals.profiles_categories_some, editing.allowedCategories.size, editing.allowedCategories.size,
+                ),
+                onClick = onPickCategories,
+                modifier = Modifier.focusProperties { down = saveFocus },
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             AppButton(
                 text = stringResource(R.string.settings_save),
@@ -416,6 +444,68 @@ private fun EditingPanel(
                 modifier = Modifier.focusRequester(saveFocus),
             )
             AppButton(text = stringResource(R.string.profiles_delete_cancel), onClick = onCancel)
+        }
+    }
+}
+
+/** Tick list of what a kids profile may see, per kind of content. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun CategoryPickPanel(
+    categories: Map<ContentType, List<String>>,
+    allowed: Set<String>,
+    onToggle: (ContentType, String) -> Unit,
+    onClear: () -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var type by remember { mutableStateOf(ContentType.TV) }
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = stringResource(R.string.profiles_categories_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = IptvPalette.TextSecondary,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            ContentType.entries.forEach { option ->
+                AppButton(
+                    text = stringResource(
+                        when (option) {
+                            ContentType.TV -> R.string.tab_tv
+                            ContentType.MOVIE -> R.string.tab_movies
+                            ContentType.SERIES -> R.string.tab_series
+                        },
+                    ),
+                    onClick = { type = option },
+                    tone = if (option == type) ButtonTone.Primary else ButtonTone.Secondary,
+                    modifier = if (option == ContentType.TV) Modifier.focusRequester(firstFocus) else Modifier,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            AppButton(
+                text = stringResource(R.string.profiles_categories_clear),
+                onClick = onClear,
+                enabled = allowed.isNotEmpty(),
+            )
+            AppButton(text = stringResource(R.string.profiles_categories_done), onClick = onDone)
+        }
+        val listState = remember(type) { androidx.tv.foundation.lazy.list.TvLazyListState() }
+        TvLazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(categories[type].orEmpty(), key = { it }) { category ->
+                nl.vanvrouwerff.iptv.ui.settings.SwitchRow(
+                    title = remember(category) { DisplayNames.category(category) },
+                    body = null,
+                    checked = ContentFilter.key(type, category) in allowed,
+                    onToggle = { onToggle(type, category) },
+                )
+            }
         }
     }
 }

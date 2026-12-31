@@ -18,6 +18,12 @@ interface ChannelDao {
     @Query("SELECT * FROM channels WHERE +type = :type ORDER BY sortIndex ASC LIMIT :limit")
     fun observeChannelsByType(type: String, limit: Int): Flow<List<ChannelEntity>>
 
+    @Query(
+        "SELECT * FROM channels WHERE type = :type AND groupTitle IN (:groups) " +
+            "ORDER BY sortIndex ASC LIMIT :limit",
+    )
+    fun observeChannelsInGroups(type: String, groups: List<String>, limit: Int): Flow<List<ChannelEntity>>
+
     @Query("SELECT COUNT(*) FROM channels")
     fun observeChannelCount(): Flow<Int>
 
@@ -31,7 +37,7 @@ interface ChannelDao {
     suspend fun allChannels(): List<ChannelEntity>
 
     /** Lightweight projection for the in-memory, accent-insensitive search index. */
-    @Query("SELECT id, name, type FROM channels ORDER BY sortIndex ASC")
+    @Query("SELECT id, name, type, groupTitle FROM channels ORDER BY sortIndex ASC")
     suspend fun searchIndexRows(): List<SearchIndexRow>
 
     @Query("SELECT * FROM channels WHERE id IN (:ids)")
@@ -102,6 +108,18 @@ interface ChannelDao {
             "ORDER BY addedAt DESC LIMIT :limit",
     )
     fun observeRecentlyAdded(type: String, cutoff: Long, limit: Int = 30): Flow<List<ChannelEntity>>
+
+    @Query(
+        "SELECT * FROM channels WHERE addedAt > :cutoff AND type = :type AND groupTitle IN (:groups) " +
+            "AND (streamUrl IS NOT NULL OR type = 'SERIES') " +
+            "ORDER BY addedAt DESC LIMIT :limit",
+    )
+    fun observeRecentlyAddedInGroups(
+        type: String,
+        groups: List<String>,
+        cutoff: Long,
+        limit: Int,
+    ): Flow<List<ChannelEntity>>
 
     /**
      * Replaces the catalogue. Rows of [keepTypes] are left alone (nothing usable came in for them). With
@@ -462,4 +480,5 @@ data class SearchIndexRow(
     val id: String,
     val name: String,
     val type: String,
+    val groupTitle: String?,
 )

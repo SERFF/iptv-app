@@ -1,8 +1,8 @@
 package nl.vanvrouwerff.iptv.data.live
 
 import kotlinx.coroutines.flow.first
-import nl.vanvrouwerff.iptv.data.AdultContent
 import nl.vanvrouwerff.iptv.data.Channel
+import nl.vanvrouwerff.iptv.data.ContentFilter
 import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.db.ChannelDao
 import nl.vanvrouwerff.iptv.data.db.toDomain
@@ -28,12 +28,9 @@ data class LiveChannelIndex(
             profileId: String,
             favoritesLabel: String,
             uncategorizedLabel: String,
-            hideAdult: Boolean = false,
+            filter: ContentFilter,
         ): LiveChannelIndex {
-            val all = AdultContent.filterChannels(
-                dao.playableByType(ContentType.TV.name).map { it.toDomain() },
-                hideAdult,
-            ) { it.groupTitle }
+            val all = filter.filter(dao.playableByType(ContentType.TV.name).map { it.toDomain() })
             val byId = all.associateBy { it.id }
             val favorites = dao.favoritesOrdered(profileId).mapNotNull { byId[it.channelId] }
             val favSet = favorites.mapTo(HashSet()) { it.id }

@@ -42,13 +42,12 @@ class CategoriesViewModel : ViewModel() {
     private val type = MutableStateFlow<ContentType?>(null)
     private val selected = MutableStateFlow<String?>(null)
 
-    private val kids = IptvApp.get().kidsMode
+    private val filter = IptvApp.get().contentFilter
 
-    private val categories = combine(type, kids) { t, k -> t to k }.flatMapLatest { (t, k) ->
+    private val categories = combine(type, filter) { t, f -> t to f }.flatMapLatest { (t, f) ->
         if (t == null) kotlinx.coroutines.flow.flowOf(emptyList())
         else dao.observeGroupTitlesByType(t.name).map { titles ->
-            titles.map { it ?: ChannelsUiState.UNCATEGORIZED }.distinct()
-                .filterNot { k && nl.vanvrouwerff.iptv.data.AdultContent.isAdultCategory(it) }
+            titles.filter { f.allows(t, it) }.map { it ?: ChannelsUiState.UNCATEGORIZED }.distinct()
         }
     }
 
@@ -84,8 +83,8 @@ class CategoriesViewModel : ViewModel() {
         else settings.categorySort(t.name).map { CategorySort.parse(it, t) }
     }
 
-    private val sortedItems = combine(items, sort) { list, order ->
-        list?.let { (category, titles) -> category to order.sorted(titles) } to order
+    private val sortedItems = combine(items, sort, filter) { list, order, f ->
+        list?.let { (category, titles) -> category to order.sorted(f.filter(titles)) } to order
     }.flowOn(Dispatchers.Default)
 
     val state: StateFlow<CategoryBrowseState> =

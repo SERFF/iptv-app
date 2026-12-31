@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import nl.vanvrouwerff.iptv.data.Channel
+import nl.vanvrouwerff.iptv.data.ContentType
+import nl.vanvrouwerff.iptv.data.ContentFilter
 import nl.vanvrouwerff.iptv.data.db.ChannelDao
 import nl.vanvrouwerff.iptv.data.db.toDomain
 
@@ -133,6 +135,7 @@ class TmdbMovieDetailsRepository {
         excludeChannelId: String,
         dao: ChannelDao,
         languages: List<String>,
+        filter: ContentFilter,
     ): List<Channel> = withContext(Dispatchers.Default) {
         val wanted = similar.map { item ->
             listOfNotNull(item.title, item.originalTitle).map(TmdbCatalogueMatcher::normalize).filter { it.isNotEmpty() }
@@ -148,6 +151,7 @@ class TmdbMovieDetailsRepository {
             page.forEach { row ->
                 val key = TmdbCatalogueMatcher.normalize(row.name)
                 if (key !in keys || row.id == excludeChannelId) return@forEach
+                if (!filter.allows(ContentType.MOVIE, row.groupTitle)) return@forEach
                 val rank = TmdbCatalogueMatcher.languageRank(row.groupTitle, languages)
                 if (rank < (best[key]?.first ?: Int.MAX_VALUE)) best[key] = rank to row.id
             }

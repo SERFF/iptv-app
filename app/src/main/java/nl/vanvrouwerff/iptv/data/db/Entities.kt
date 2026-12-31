@@ -52,6 +52,8 @@ data class ProfileEntity(
     val avatarEmoji: String? = null,
     /** Kids profile: adult categories are hidden and leaving it needs the parental PIN. */
     @androidx.room.ColumnInfo(defaultValue = "0") val isKids: Boolean = false,
+    /** Categories ticked for a kids profile, see [nl.vanvrouwerff.iptv.data.ContentFilter]; empty = no choice made. */
+    @androidx.room.ColumnInfo(defaultValue = "") val allowedCategories: String = "",
 )
 
 @Entity(
