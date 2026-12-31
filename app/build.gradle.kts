@@ -135,6 +135,8 @@ dependencies {
 
     implementation(libs.work.runtime.ktx)
 
+    implementation(libs.androidx.profileinstaller)
+
     implementation(libs.youtube.player.core)
     implementation(libs.zxing.core)
 

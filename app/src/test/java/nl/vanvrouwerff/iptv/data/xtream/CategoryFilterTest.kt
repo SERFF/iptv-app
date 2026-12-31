@@ -17,6 +17,16 @@ class CategoryFilterTest {
     }
 
     @Test
+    fun `matches a code with only a bar behind it`() {
+        assertEquals("NL", CategoryFilter.prefixCode("NL┃ NEDERLAND HD"))
+        assertEquals("NL", CategoryFilter.prefixCode("NL┃ EU | UK | USA SERIES"))
+        assertEquals("EN", CategoryFilter.prefixCode("EN-4K┃ MOVIES"))
+        assertEquals("CA", CategoryFilter.prefixCode("CA EN┃ SPORTS"))
+        assertEquals("MULTI", CategoryFilter.prefixCode("MULTI┃ NETFLIX"))
+        assertEquals("XMAS", CategoryFilter.prefixCode("XMAS ❄┃ MUSIC"))
+    }
+
+    @Test
     fun `filters on configured codes case-insensitively`() {
         val filter = CategoryFilter.parse("nl, uk")
 

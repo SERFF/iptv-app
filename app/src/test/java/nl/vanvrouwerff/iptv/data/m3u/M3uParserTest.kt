@@ -162,4 +162,14 @@ class M3uParserTest {
         assertEquals(ContentType.TV, M3uParser.typeFor("http://x/live/u/p/2.ts"))
         assertEquals(ContentType.TV, M3uParser.typeFor("http://x/stream.m3u8"))
     }
+
+    @Test
+    fun `finds the guide in the first line`() {
+        assertEquals("http://x/gids.xml.gz", M3uParser.guideUrl("""#EXTM3U x-tvg-url="http://x/gids.xml.gz" cache=1"""))
+        assertEquals("https://x/a.xml", M3uParser.guideUrl("""#EXTM3U url-tvg="https://x/a.xml,https://x/b.xml""""))
+        assertEquals("http://x/a.xml", M3uParser.guideUrl("\uFEFF#EXTM3U tvg-url=\"http://x/a.xml\""))
+        assertEquals(null, M3uParser.guideUrl("#EXTM3U"))
+        assertEquals(null, M3uParser.guideUrl("""#EXTM3U x-tvg-url="""""))
+        assertEquals(null, M3uParser.guideUrl("<html>"))
+    }
 }

@@ -1,9 +1,11 @@
 package nl.vanvrouwerff.iptv.data.xtream
 
+import nl.vanvrouwerff.iptv.data.ProviderPrefix
+
 /**
  * Matches Xtream category names against a user-configured list of country/language codes.
- * Providers prefix categories like "┃NL┃ NEDERLAND HD", "| UK | SPORTS", "[EN] Comedy" or
- * "NL: Kids". An empty code list keeps everything.
+ * Providers prefix categories like "┃NL┃ NEDERLAND HD", "NL┃ KIDS", "| UK | SPORTS",
+ * "[EN] Comedy" or "NL: Kids". An empty code list keeps everything.
  */
 class CategoryFilter(codes: Collection<String>) {
 
@@ -30,5 +32,6 @@ class CategoryFilter(codes: Collection<String>) {
         fun prefixCode(categoryName: String): String? =
             (Delimited.find(categoryName) ?: Plain.find(categoryName))
                 ?.groupValues?.get(1)?.uppercase()
+                ?: ProviderPrefix.code(categoryName)?.substringBefore(' ')
     }
 }

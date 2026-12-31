@@ -26,8 +26,11 @@ data class CategoryBrowseState(
     val categories: List<String> = emptyList(),
     val selected: String? = null,
     val items: List<Channel> = emptyList(),
-    val loading: Boolean = true,
-)
+    /** The category [items] belong to; briefly the previous one after a switch. */
+    val itemsCategory: String? = null,
+) {
+    val itemsReady: Boolean get() = itemsCategory != null && itemsCategory == selected
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CategoriesViewModel : ViewModel() {
@@ -68,8 +71,8 @@ class CategoriesViewModel : ViewModel() {
                 combine(
                     dao.observeByTypeUncategorized(t.name),
                     dao.observeByTypeAndGroup(t.name, c),
-                ) { a, b -> (a + b).map { it.toDomain() } }
-            else -> dao.observeByTypeAndGroup(t.name, c).map { list -> list.map { it.toDomain() } }
+                ) { a, b -> c to (a + b).map { it.toDomain() } }
+            else -> dao.observeByTypeAndGroup(t.name, c).map { list -> c to list.map { it.toDomain() } }
         }
     }.flowOn(Dispatchers.Default)
 
@@ -80,8 +83,8 @@ class CategoriesViewModel : ViewModel() {
             CategoryBrowseState(
                 categories = cats,
                 selected = effective,
-                items = list.orEmpty(),
-                loading = list == null,
+                items = list?.second.orEmpty(),
+                itemsCategory = list?.first,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CategoryBrowseState())
 

@@ -78,6 +78,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -126,8 +127,6 @@ import nl.vanvrouwerff.iptv.ui.components.EnterTransition
 import nl.vanvrouwerff.iptv.ui.components.Motion
 import nl.vanvrouwerff.iptv.ui.components.StateMessage
 import nl.vanvrouwerff.iptv.ui.components.TvTextField
-import nl.vanvrouwerff.iptv.ui.components.rememberKenBurns
-import nl.vanvrouwerff.iptv.ui.components.scaledBy
 import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbCatalogueMatcher
@@ -150,8 +149,10 @@ private const val HERO_ROTATE_MS: Long = 9_000L
 /** Full cycle for the Ken-Burns zoom — long enough to feel stately, not hypnotic. */
 private const val KEN_BURNS_CYCLE_MS: Int = 12_000
 
-/** Idle delay before a MOVIE hero swaps its Ken Burns backdrop for a muted YouTube trailer. */
+/** Idle delay before a MOVIE hero swaps its backdrop for a muted YouTube trailer. */
 private const val HERO_TRAILER_DELAY_MS: Long = 2_500L
+
+private const val EMPTY_SETTLE_MS: Long = 8_000L
 
 /** Leaves the title of the first rail and the top of its cards visible on a 540dp screen. */
 private val HERO_HEIGHT = 340.dp
@@ -229,6 +230,7 @@ fun ChannelsScreen(
                     onToggleFavorite = vm::toggleFavorite,
                     onMoveFavorite = vm::moveFavorite,
                     onSearchChange = vm::setSearchQuery,
+                    onPrepareSearch = vm::prepareSearch,
                     onRememberSearch = vm::rememberCurrentSearch,
                     onClearRecents = vm::clearRecentSearches,
                 )
@@ -262,6 +264,7 @@ private fun NetflixLayout(
     onToggleFavorite: (String) -> Unit,
     onMoveFavorite: (String, Int) -> Unit,
     onSearchChange: (String) -> Unit,
+    onPrepareSearch: () -> Unit,
     onRememberSearch: () -> Unit,
     onClearRecents: () -> Unit,
 ) {
@@ -300,6 +303,7 @@ private fun NetflixLayout(
     val openSearch: () -> Unit = {
         searchReturnId = focusController.focusedCard?.id
         searchVisible = true
+        onPrepareSearch()
     }
     val closeSearch: () -> Unit = {
         searchVisible = false
@@ -603,7 +607,15 @@ private fun RailsView(
                     if (hit.isLive(System.currentTimeMillis())) onPlay(hit.channel, listOf(hit.channel)) else onToggleReminder(hit)
                 },
             )
-            rails.isEmpty() || hero == null -> CenterMessage(stringResource(emptyRes))
+            rails.isEmpty() || hero == null -> {
+                // A large catalogue takes a few seconds to come out of the database.
+                var settled by remember(state.selectedType) { mutableStateOf(state.totalChannelCount == 0) }
+                LaunchedEffect(state.selectedType) {
+                    kotlinx.coroutines.delay(EMPTY_SETTLE_MS)
+                    settled = true
+                }
+                if (settled) CenterMessage(stringResource(emptyRes)) else LoadingRails()
+            }
             else -> {
                 val leadingTitles = setOf(
                     ChannelsUiState.CONTINUE_WATCHING,
@@ -1699,10 +1711,7 @@ private fun HeroBanner(
         return
     }
 
-    // Read while drawing only: as a plain value it recomposed this whole banner every frame.
-    val kenBurns = rememberKenBurns()
-
-    // Trailer state — after a short idle window on a MOVIE hero we crossfade the Ken Burns
+    // Trailer state — after a short idle window on a MOVIE hero we crossfade the
     // backdrop into a muted YouTube trailer. Falls back silently if TMDB has no key or the
     // YouTube player errors out.
     var trailerKey by remember(channel.id) { mutableStateOf<String?>(null) }
@@ -1758,9 +1767,7 @@ private fun HeroBanner(
                 model = backdropUrl ?: logo,
                 contentDescription = channel.name,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .scaledBy(kenBurns),
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
             Box(
@@ -2123,7 +2130,9 @@ private fun TopTenCard(
         Box(
             modifier = Modifier
                 .width(92.dp)
-                .height(252.dp),
+                .height(252.dp)
+                // Drawn once and kept as a texture: outlined glyphs this size are slow on a TV box.
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
             contentAlignment = Alignment.Center,
         ) {
             // Outlined mega-numeral — stroked so it reads as an accented rank marker
@@ -2253,14 +2262,23 @@ internal fun PosterCard(
             if (focused) onFocused() else onBlurred()
         },
     ) { focused ->
-        Box(modifier = Modifier.fillMaxSize().background(IptvPalette.SurfaceElevated)) {
-            var failed by remember(channel.logoUrl) { mutableStateOf(false) }
-            if (!channel.logoUrl.isNullOrBlank() && !failed) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            var poster by remember(channel.id, channel.logoUrl) {
+                mutableStateOf(channel.logoUrl?.takeIf { it.isNotBlank() })
+            }
+            var ownPosterFailed by remember(channel.id, channel.logoUrl) { mutableStateOf(poster == null) }
+            if (ownPosterFailed) {
+                LaunchedEffect(channel.id) { poster = IptvApp.get().tmdbPosters.posterFor(channel) }
+            }
+            if (poster != null) {
                 AsyncImage(
-                    model = channel.logoUrl,
+                    model = poster,
                     contentDescription = channel.name,
                     contentScale = ContentScale.Crop,
-                    onError = { failed = true },
+                    onError = {
+                        poster = null
+                        ownPosterFailed = true
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -2285,12 +2303,12 @@ internal fun PosterCard(
             }
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.4f)
                     .background(
                         Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.6f to Color.Transparent,
-                            1f to IptvPalette.BackgroundDeep.copy(alpha = 0.92f),
+                            listOf(Color.Transparent, IptvPalette.BackgroundDeep.copy(alpha = 0.92f)),
                         )
                     )
             )
@@ -2408,16 +2426,7 @@ private fun CenterMessage(text: String) {
  */
 @Composable
 private fun ChannelsSkeleton(progress: nl.vanvrouwerff.iptv.data.repo.ImportProgress? = null) {
-    val infinite = rememberInfiniteTransition(label = "skeleton")
-    val pulse = infinite.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.75f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulse",
-    )
+    val pulse = rememberSkeletonPulse()
     val block = IptvPalette.SurfaceElevated
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -2435,7 +2444,27 @@ private fun ChannelsSkeleton(progress: nl.vanvrouwerff.iptv.data.repo.ImportProg
             Spacer(Modifier.weight(1f))
             SkeletonBlock(width = 140.dp, height = 24.dp, shape = RoundedCornerShape(999.dp), color = block, pulse = pulse)
         }
+        LoadingRails(pulse, progress)
+    }
+}
 
+@Composable
+private fun rememberSkeletonPulse(): androidx.compose.runtime.State<Float> =
+    rememberInfiniteTransition(label = "skeleton").animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.75f,
+        animationSpec = infiniteRepeatable(animation = tween(900), repeatMode = RepeatMode.Reverse),
+        label = "pulse",
+    )
+
+/** Hero and two rails in grey, for as long as the content is on its way. */
+@Composable
+private fun LoadingRails(
+    pulse: androidx.compose.runtime.State<Float> = rememberSkeletonPulse(),
+    progress: nl.vanvrouwerff.iptv.data.repo.ImportProgress? = null,
+) {
+    val block = IptvPalette.SurfaceElevated
+    Column(modifier = Modifier.fillMaxSize()) {
         // Hero banner placeholder, carrying the import progress on a first run.
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             SkeletonBlock(

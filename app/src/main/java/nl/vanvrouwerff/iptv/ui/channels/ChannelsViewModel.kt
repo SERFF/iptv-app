@@ -1,6 +1,8 @@
 package nl.vanvrouwerff.iptv.ui.channels
 
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onStart
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -342,22 +344,30 @@ class ChannelsViewModel : ViewModel() {
 
     fun focusMemoryFor(type: ContentType): RailFocusMemory? = focusMemories[type]
 
+    @Volatile private var searchIndexReady = false
+
+    /** Builds the index while the viewer still reaches for the keyboard. */
+    fun prepareSearch() {
+        viewModelScope.launch { searchIndexFlow.first { it != null } }
+    }
+
     private class SearchIndex(
         val ids: Array<String>,
         val names: Array<String>,
         val types: Array<String>,
     )
 
-    private val searchIndexFlow: StateFlow<SearchIndex?> = dao.observeChannelCount()
+    private val searchIndexFlow: StateFlow<SearchIndex?> =
+        combine(dao.observeChannelCount(), app.settings.lastRefreshSuccessAt) { count, refreshedAt -> count to refreshedAt }
         .distinctUntilChanged()
-        .debounce(500)
+        .debounce { if (searchIndexReady) 500L else 0L }
         .map {
             val rows = dao.searchIndexRows()
             SearchIndex(
                 ids = Array(rows.size) { i -> rows[i].id },
                 names = Array(rows.size) { i -> SearchRanking.normalize(DisplayNames.clean(rows[i].name)) },
                 types = Array(rows.size) { i -> rows[i].type },
-            )
+            ).also { searchIndexReady = true }
         }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
@@ -634,14 +644,14 @@ class ChannelsViewModel : ViewModel() {
             type = ContentType.MOVIE,
             cacheKey = TmdbPopularRepository.KEY_MATCHED_POPULAR_MOVIES,
             fetchTmdb = { app.tmdbPopular.getPopularMovies() },
-            match = { tmdb, chans -> MovieMatcher.match(tmdb, chans) },
+            match = { tmdb, chans -> MovieMatcher.match(tmdb, chans, app.settings.preferredLanguages()) },
             emit = { list -> _state.update { it.copy(popularMovies = list) } },
         )
         setupPopularRail(
             type = ContentType.SERIES,
             cacheKey = TmdbPopularRepository.KEY_MATCHED_POPULAR_SERIES,
             fetchTmdb = { app.tmdbPopular.getPopularTv() },
-            match = { tmdb, chans -> SeriesMatcher.match(tmdb, chans) },
+            match = { tmdb, chans -> SeriesMatcher.match(tmdb, chans, app.settings.preferredLanguages()) },
             emit = { list -> _state.update { it.copy(popularSeries = list) } },
         )
 
@@ -827,7 +837,7 @@ class ChannelsViewModel : ViewModel() {
         type: ContentType,
         cacheKey: String,
         fetchTmdb: suspend () -> List<T>,
-        match: (List<T>, List<Channel>) -> List<Channel>,
+        match: suspend (List<T>, List<Channel>) -> List<Channel>,
         emit: (List<Channel>) -> Unit,
     ) {
         val idsFlow = MutableStateFlow<List<String>>(emptyList())
@@ -853,16 +863,22 @@ class ChannelsViewModel : ViewModel() {
                 // stale rail beats a blank one while we decide whether to refresh.
                 idsFlow.value = cached.ids
             }
-            if (cached != null && app.tmdbPopular.isFresh(cached)) return@launch
+            // An empty result is never fresh: it may date from before the import was complete.
+            var upToDate = cached != null && cached.ids.isNotEmpty() && app.tmdbPopular.isFresh(cached) &&
+                cached.fetchedAt >= (app.settings.lastRefreshSuccessAt.first() ?: 0L)
 
-            // Stale or missing: wait for the catalogue to populate, then do the real work.
-            val channels = channelsByType.getValue(type).first { it.isNotEmpty() }
-            val tmdb = runCatching { fetchTmdb() }.getOrElse { return@launch }
-            if (tmdb.isEmpty()) return@launch
-            val matched = withContext(Dispatchers.Default) { match(tmdb, channels) }
-            val newIds = matched.map { it.id }
-            runCatching { app.tmdbPopular.writeMatchedIds(cacheKey, newIds) }
-            idsFlow.value = newIds
+            // Every later emission means the catalogue itself changed, so match again.
+            channelsByType.getValue(type).filter { it.isNotEmpty() }.collectLatest { channels ->
+                if (upToDate) {
+                    upToDate = false
+                    return@collectLatest
+                }
+                val tmdb = runCatching { fetchTmdb() }.getOrDefault(emptyList())
+                if (tmdb.isEmpty()) return@collectLatest
+                val newIds = withContext(Dispatchers.Default) { match(tmdb, channels) }.map { it.id }
+                runCatching { app.tmdbPopular.writeMatchedIds(cacheKey, newIds) }
+                idsFlow.value = newIds
+            }
         }
     }
 
@@ -896,7 +912,7 @@ class ChannelsViewModel : ViewModel() {
 
 private fun WatchedEpisodeEntity.toContinueWatchingChannel(): Channel = Channel(
     id = episodeId,
-    name = "$seriesName\u00A0\u00B7\u00A0S${seasonNumber}:A${episodeNumber}",
+    name = "${DisplayNames.clean(seriesName)}\u00A0\u00B7\u00A0S${seasonNumber}:A${episodeNumber}",
     logoUrl = coverUrl,
     groupTitle = seriesName,
     streamUrl = streamUrl,

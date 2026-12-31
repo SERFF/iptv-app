@@ -19,7 +19,7 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTube
 /**
  * Renders a muted YouTube trailer inline as a Compose background using the IFrame Player
  * inside a WebView. Used by the hero carousel: after a short idle window we crossfade from
- * the Ken Burns backdrop to this player.
+ * the backdrop to this player.
  *
  * Failures (no network, blocked WebView, invalid key) call [onError] so the carousel can
  * fall back to its static backdrop without crashing.

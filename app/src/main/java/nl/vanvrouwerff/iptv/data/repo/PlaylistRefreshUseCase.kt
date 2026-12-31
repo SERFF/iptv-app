@@ -31,7 +31,6 @@ class PlaylistRefreshUseCase(
     private val dao: ChannelDao,
     private val describeError: (Throwable) -> String,
     private val describePartial: (Set<ContentType>) -> String,
-    private val onCatalogueChanged: () -> Unit = {},
 ) {
 
     private val mutex = Mutex()
@@ -185,7 +184,6 @@ class PlaylistRefreshUseCase(
         settings.setCatalogueVersion(CATALOGUE_VERSION)
         settings.setCatalogueSource(source.fingerprint())
         if (snapshot.failedTypes.isNotEmpty()) _lastError.value = describePartial(snapshot.failedTypes.keys)
-        onCatalogueChanged()
         onCatalogueReady()
 
         storeProgrammes(snapshot.programmes, snapshot.programmesComplete)
@@ -194,8 +192,8 @@ class PlaylistRefreshUseCase(
 
     companion object {
         private const val TAG = "PlaylistRefresh"
-        /** Bump when the stored catalogue gains data that only a full reload fills in. */
-        const val CATALOGUE_VERSION = 15
+        /** Bump when the stored catalogue changes in a way that only a full reload brings in. */
+        const val CATALOGUE_VERSION = 17
         const val EPG_MAX_AGE_MS: Long = 6L * 3_600_000L
         /** Past programmes kept for catch-up; matches how far back the guide goes. */
         private const val EPG_HISTORY_MS: Long = 8L * 24 * 3_600_000L

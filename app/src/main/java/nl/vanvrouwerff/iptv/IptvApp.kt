@@ -30,6 +30,7 @@ import nl.vanvrouwerff.iptv.data.settings.SettingsStore
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbHeroPreloader
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbMovieDetailsRepository
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbPopularRepository
+import nl.vanvrouwerff.iptv.data.tmdb.TmdbPosters
 
 /**
  * Poor man's DI. For a weekend-sized project a handful of lazy singletons beats
@@ -53,7 +54,6 @@ class IptvApp : Application(), ImageLoaderFactory {
                     },
                 )
             },
-            onCatalogueChanged = { tmdbMovieDetails.invalidateMovieIndex() },
         )
     }
     val seriesRepository: SeriesRepository by lazy { SeriesRepository(database.channelDao()) }
@@ -65,6 +65,7 @@ class IptvApp : Application(), ImageLoaderFactory {
     val tmdbMovieDetails: TmdbMovieDetailsRepository by lazy {
         TmdbMovieDetailsRepository()
     }
+    val tmdbPosters: TmdbPosters by lazy { TmdbPosters() }
     val tmdbHeroPreloader: TmdbHeroPreloader by lazy {
         TmdbHeroPreloader(tmdbMovieDetails)
     }

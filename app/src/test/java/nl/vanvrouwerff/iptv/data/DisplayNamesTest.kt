@@ -21,12 +21,29 @@ class DisplayNamesTest {
     @Test fun doesNotEatBrandWithoutSeparator() = check("BBC One", "BBC One")
     @Test fun heavyBoxBars() = check("┃NL┃ NPO 1 HD", "NPO 1 HD")
     @Test fun heavyBoxBarsKeepSuffix() = check("┃NL┃ NPO 1 HD  ⏺ʳᵉᶜ", "NPO 1 HD ⏺ʳᵉᶜ")
+    @Test fun prefixWithOneBar() = check("NL┃ NPO 1 HD", "NPO 1 HD")
+    @Test fun longPrefixes() {
+        check("MULTI┃The Meg - 2018", "The Meg - 2018")
+        check("FR-HEVC┃ Locked Down (2021)", "Locked Down (2021)")
+        check("VO|STFR┃ Semolina Pilchard - 2026", "Semolina Pilchard - 2026")
+        check("KURD DVB-T┃ FAMILY RAPARIN HD", "FAMILY RAPARIN HD")
+        check("F1 TV┃ F1 TV PRO HD [OLAV MOL]", "F1 TV PRO HD [OLAV MOL]")
+        check("┃KANNADA┃Runanubandha", "Runanubandha")
+        check("| PAK\u00A0| Golden Boy", "Golden Boy")
+    }
+    @Test fun headerLines() = check("☰☰☰☰ NL┃ JEUGD PAKKET HD ☰☰☰☰", "JEUGD PAKKET HD")
     private fun checkCategory(raw: String, expected: String) = assertEquals(expected, DisplayNames.category(raw))
 
     @Test fun categoryLosesCapitals() = checkCategory("|NL| NEDERLAND HD | TERUGKIJKEN", "Nederland HD | Terugkijken")
     @Test fun categoryKeepsAbbreviations() = checkCategory("NL: NPO EN ESPN 4K", "NPO en ESPN 4K")
     @Test fun categoryStartsWithCapital() = checkCategory("FOR ADULTS", "For Adults")
     @Test fun categoryKeepsWhatWasWrittenNormally() = checkCategory("Sport & LIVE", "Sport & LIVE")
+    @Test fun otherLanguagesKeepTheirCode() {
+        checkCategory("NL┃ NETFLIX", "Netflix")
+        checkCategory("FR┃ NETFLIX", "Netflix · FR")
+        checkCategory("MULTI┃ NETFLIX", "Netflix · MULTI")
+        checkCategory("XMAS ❄┃ CHRISTMAS", "Christmas · XMAS")
+    }
     @Test fun yearOnlyGoesWhenShownElsewhere() {
         assertEquals("De Stille Haven", DisplayNames.withoutYear("De Stille Haven (2021)", "2021"))
         assertEquals("De Stille Haven (2021)", DisplayNames.withoutYear("De Stille Haven (2021)", null))

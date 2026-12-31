@@ -1,6 +1,7 @@
 package nl.vanvrouwerff.iptv.data.tmdb
 
 import nl.vanvrouwerff.iptv.data.Channel
+import nl.vanvrouwerff.iptv.data.ProviderPrefix
 
 /**
  * Shared fuzzy title-matcher core. TMDB returns clean titles ("Dune: Part Two"); Xtream
@@ -16,59 +17,74 @@ import nl.vanvrouwerff.iptv.data.Channel
  */
 object TmdbCatalogueMatcher {
 
-    // Compiled once. normalize() runs ~32k times per match() call on a populated tab —
-    // creating fresh Regex state machines per call would dominate the work.
-    // CountryFlag strips the leading language/country tag Xtream providers prepend to
-    // every row, e.g. "┃EN┃ The Caller", "| USA┃ Sherlock & Daughter". The delimiters
-    // vary across providers — ASCII pipe, box-drawing ┃ (U+2503), and light │ (U+2502)
-    // are all in the wild; the 2–4-letter window covers EN/NL/US/USA/FRA/DEU and friends.
-    private val CountryFlag = Regex("^\\s*[|│┃]+\\s*[a-z]{2,4}\\s*[|│┃]+\\s*")
     private val QualityPrefix = Regex("^(4k|hd|fhd|uhd|sd)\\s*[:|-]\\s*")
     private val TypePrefix = Regex("^(series|serie|tv|film|movie|vod)\\s*[:|-]\\s*")
-    private val BracketedYear = Regex("[\\[(]\\s*\\d{4}\\s*[\\])]")
-    private val BareYear = Regex("\\b(19|20)\\d{2}\\b")
-    private val NonAlnum = Regex("[^a-z0-9 ]")
-    private val Whitespace = Regex("\\s+")
+    private val ReleaseTags = setOf("hevc", "4k", "uhd", "fhd", "hd", "3d", "1080p", "720p", "multi")
 
-    /** Strip common Xtream prefixes/suffixes, lowercase, collapse whitespace. */
+    /**
+     * Title without language prefix, "[NL Gesproken]", year and release tags, in lowercase
+     * letters and digits. Runs over the whole catalogue (170k+ films), so it walks the text once.
+     */
     fun normalize(raw: String): String {
-        var s = raw.lowercase()
-        s = s.replace(CountryFlag, "")
-        s = s.replace(QualityPrefix, "")
-        s = s.replace(TypePrefix, "")
-        s = s.replace(BracketedYear, " ")
-        s = s.replace(BareYear, " ")
-        s = s.replace(NonAlnum, " ")
-        s = s.replace(Whitespace, " ").trim()
-        return s
+        var s = ProviderPrefix.strip(raw).trim().lowercase()
+        s = QualityPrefix.replaceFirst(s, "")
+        s = TypePrefix.replaceFirst(s, "")
+        val words = ArrayList<String>(8)
+        val word = StringBuilder()
+        var i = 0
+        while (i <= s.length) {
+            val c = if (i < s.length) s[i] else ' '
+            if (c in 'a'..'z' || c in '0'..'9') {
+                word.append(c)
+            } else {
+                if (word.isNotEmpty()) words += word.toString()
+                word.setLength(0)
+                if (c == '[') i = s.indexOf(']', i).takeIf { it > 0 } ?: i
+            }
+            i++
+        }
+        val title = words.filterNot(::isYear).toMutableList()
+        while (title.size > 1 && title.last() in ReleaseTags) title.removeAt(title.lastIndex)
+        return title.ifEmpty { words.take(1) }.joinToString(" ")
+    }
+
+    private fun isYear(word: String) =
+        word.length == 4 && (word.startsWith("19") || word.startsWith("20")) && word.all { it.isDigit() }
+
+    /** Lower is better: the viewer's own languages first, then multi-language, then the rest. */
+    fun languageRank(category: String?, languages: List<String>): Int {
+        val code = ProviderPrefix.code(category)?.substringBefore('-')
+        val index = languages.indexOf(code)
+        return when {
+            index >= 0 -> index
+            code == "MULTI" || code == null -> languages.size
+            else -> languages.size + 1
+        }
     }
 
     /**
-     * Returns the user's catalogue channels whose normalised title matches a TMDB popular
-     * item, preserving TMDB's popularity order (so the rail reads "most popular first").
-     * De-dups if the same Xtream channel matches multiple TMDB titles.
-     *
-     * [titles] extracts the candidate titles to try per TMDB item (typically the
-     * localised title plus the original-language title).
+     * The catalogue entries that match a TMDB list, in TMDB order. Titles often exist once per
+     * language; [languages] decides which one wins.
      */
     fun <T> match(
         tmdb: List<T>,
         titles: (T) -> List<String>,
         catalogue: List<Channel>,
+        languages: List<String>,
     ): List<Channel> {
-        if (tmdb.isEmpty() || catalogue.isEmpty()) return emptyList()
+        val wanted = tmdb.map { item -> titles(item).map(::normalize).filter { it.isNotEmpty() } }
+        val keys = wanted.flatten().toHashSet()
+        if (keys.isEmpty() || catalogue.isEmpty()) return emptyList()
 
-        val byNormalised: HashMap<String, Channel> = HashMap(catalogue.size)
+        val best = HashMap<String, Channel>(keys.size * 2)
         catalogue.forEach { ch ->
             val key = normalize(ch.name)
-            if (key.isNotEmpty()) byNormalised.putIfAbsent(key, ch)
+            if (key !in keys) return@forEach
+            val current = best[key]
+            if (current == null ||
+                languageRank(ch.groupTitle, languages) < languageRank(current.groupTitle, languages)
+            ) best[key] = ch
         }
-
-        val seen = HashSet<String>()
-        return tmdb.mapNotNull { item ->
-            titles(item)
-                .firstNotNullOfOrNull { title -> byNormalised[normalize(title)] }
-                ?.takeIf { seen.add(it.id) }
-        }
+        return wanted.mapNotNull { names -> names.firstNotNullOfOrNull { best[it] } }.distinctBy { it.id }
     }
 }

@@ -49,8 +49,11 @@ interface ChannelDao {
     @Query("SELECT * FROM channels WHERE groupTitle IS NULL AND type = :type AND streamUrl IS NOT NULL ORDER BY sortIndex ASC")
     suspend fun playableUncategorized(type: String): List<ChannelEntity>
 
-    @Query("SELECT * FROM channels WHERE +type = :type ORDER BY sortIndex ASC")
-    suspend fun getChannelsByType(type: String): List<ChannelEntity>
+    @Query(
+        "SELECT rowid AS rowId, id, name, groupTitle FROM channels " +
+            "WHERE rowid > :after AND +type = :type ORDER BY rowid LIMIT :limit",
+    )
+    suspend fun titlePage(type: String, after: Long, limit: Int): List<TitleRow>
 
     @Query("SELECT * FROM categories ORDER BY sortIndex ASC")
     fun observeCategories(): Flow<List<CategoryEntity>>
@@ -431,6 +434,13 @@ data class NowPlayingRow(
     val title: String,
     val startMs: Long,
     val stopMs: Long,
+)
+
+data class TitleRow(
+    val rowId: Long,
+    val id: String,
+    val name: String,
+    val groupTitle: String?,
 )
 
 data class SearchIndexRow(

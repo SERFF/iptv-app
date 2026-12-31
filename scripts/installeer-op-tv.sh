@@ -38,7 +38,11 @@ tv() { "$ADB" -s "$TV" "$@" </dev/null; }
   stop "geen verbinding met $TV. Staat ADB-foutopsporing aan op de tv, en heb je de melding daar goedgekeurd?
 Staat er hierboven 'No route to host'? Geef je terminal dan toegang: Systeeminstellingen > Privacy en beveiliging > Lokaal netwerk."
 
+# Vertaalt de app alvast met het meegeleverde opstartprofiel; anders doet Android dat pas 's nachts.
 start_app() {
+  tv shell am broadcast -a androidx.profileinstaller.action.INSTALL_PROFILE \
+    -n "$PKG/androidx.profileinstaller.ProfileInstallReceiver" >/dev/null 2>&1
+  tv shell cmd package compile -m speed-profile -f "$PKG" >/dev/null 2>&1
   tv shell am start -n "$PKG/.MainActivity" >/dev/null
   echo "Klaar: $(tv shell dumpsys package "$PKG" | sed -n 's/ *versionName=//p' | head -1 | tr -d '\r') staat op de tv."
 }
@@ -73,7 +77,13 @@ read -r ANSWER
 # Alleen een debug-versie laat zijn gegevens terugzetten; daarna komt de snelle release eroverheen.
 tv uninstall "$PKG" >/dev/null || stop "verwijderen lukte niet."
 tv install "$DEBUG" | grep -q '^Success' || stop "installeren lukte niet. De gegevens staan in $BACKUP"
-"$ADB" -s "$TV" shell -T run-as "$PKG" tar -xf - < "$BACKUP" || stop "terugzetten lukte niet. De gegevens staan in $BACKUP"
+# Oudere Android-versies klagen hier dat de eigenaar niet te wijzigen is; daarom telt de inhoud.
+"$ADB" -s "$TV" shell -T run-as "$PKG" tar -xf - < "$BACKUP" 2>/dev/null
+md5_of() { if command -v md5sum >/dev/null; then md5sum | cut -c1-32; else md5 -q; fi; }
+for FILE in $(echo "$LIST" | grep -E '\.db$|\.preferences_pb$'); do
+  [ "$(tar -xOf "$BACKUP" "$FILE" | md5_of)" = "$(tv shell run-as "$PKG" md5sum "$FILE" | cut -c1-32)" ] ||
+    stop "$FILE is niet goed teruggezet. De gegevens staan in $BACKUP"
+done
 BEFORE="$(echo "$LIST" | grep -vc '/$')"
 AFTER="$(tv shell run-as "$PKG" find $DIRS -type f | grep -c .)"
 [ "$AFTER" -ge "$BEFORE" ] || stop "niet alles is teruggezet ($AFTER van $BEFORE bestanden). De gegevens staan in $BACKUP"

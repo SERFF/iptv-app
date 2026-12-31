@@ -30,7 +30,8 @@ device with API 29 or higher.
 - D-pad navigation, Play/Pause, Channel Up/Down, numeric channel entry.
 - Audio track and subtitle selection, with adjustable subtitle delay.
 - Stream stats overlay (resolution, bitrate, codec, buffer, dropped frames).
-- Now/Next from XMLTV EPG when the provider exposes it, plus a TV guide with
+- Now/Next from XMLTV EPG when the provider exposes it (for M3U: the guide named
+  in `x-tvg-url`, also as `.gz`), plus a TV guide with
   reminders and replay for channels with an archive.
 - Reconnects by itself when a live stream drops or ends.
 - Optionally opens straight on the channel you watched last.
@@ -89,7 +90,19 @@ your Android SDK (the file is git-ignored, so secrets stay local). Then:
 ```
 
 Use the release build on the TV: it is smaller and noticeably smoother than the
-debug build. Both are signed with your local debug key.
+debug build. Both are signed with your local debug key, unless you add your own
+release key to `local.properties`:
+
+```
+RELEASE_STORE_FILE=/absolute/path/to/iptv-release.jks
+RELEASE_STORE_PASSWORD=...
+RELEASE_KEY_ALIAS=iptv
+RELEASE_KEY_PASSWORD=...
+```
+
+Create one with `keytool -genkeypair -v -keystore iptv-release.jks -alias iptv
+-keyalg RSA -keysize 4096 -validity 10000` and keep it, with its password, in a
+safe place outside the repository: without it Android refuses every later update.
 
 Run the unit tests:
 

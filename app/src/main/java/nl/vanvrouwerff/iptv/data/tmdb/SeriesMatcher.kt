@@ -8,10 +8,11 @@ import nl.vanvrouwerff.iptv.data.Channel
  * title their series rows.
  */
 object SeriesMatcher {
-    fun match(tmdb: List<TmdbTvItem>, xtreamSeries: List<Channel>): List<Channel> =
+    fun match(tmdb: List<TmdbTvItem>, xtreamSeries: List<Channel>, languages: List<String>): List<Channel> =
         TmdbCatalogueMatcher.match(
             tmdb = tmdb,
             titles = { listOfNotNull(it.name, it.originalName) },
             catalogue = xtreamSeries,
+            languages = languages,
         )
 }

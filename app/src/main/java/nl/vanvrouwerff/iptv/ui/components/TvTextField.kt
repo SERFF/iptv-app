@@ -32,9 +32,9 @@ import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
 
 /**
  * Text field that behaves on a TV: walking past it with the D-pad only highlights it; OK opens
- * the on-screen keyboard. ▲▼ always leave the field, also with remotes that Android sees as a
- * virtual keyboard (HDMI-CEC, phone apps), where a stock field keeps the focus trapped. A
- * physical keyboard can type straight away.
+ * the on-screen keyboard. ▲▼ always leave the field, ◄► once the cursor is at the edge, also
+ * with remotes that Android sees as a virtual keyboard (HDMI-CEC, phone apps), where a stock
+ * field keeps the focus trapped. A physical keyboard can type straight away.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -120,9 +120,11 @@ fun TvTextField(
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT ->
-                        if (editing) false else { if (down) focusManager.moveFocus(FocusDirection.Left); true }
+                        if (editing && field.selection.start > 0) false
+                        else { if (down) focusManager.moveFocus(FocusDirection.Left); true }
                     KeyEvent.KEYCODE_DPAD_RIGHT ->
-                        if (editing) false else { if (down) focusManager.moveFocus(FocusDirection.Right); true }
+                        if (editing && field.selection.end < field.text.length) false
+                        else { if (down) focusManager.moveFocus(FocusDirection.Right); true }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
                         if (!editing) {
                             if (!down) editing = true

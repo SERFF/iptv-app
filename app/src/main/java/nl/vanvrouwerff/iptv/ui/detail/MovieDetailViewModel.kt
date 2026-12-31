@@ -209,7 +209,7 @@ class MovieDetailViewModel : ViewModel() {
         )
 
         // First pass: push cast + trailer to the UI IMMEDIATELY. The similar-matching
-        // below scans the full catalogue (up to 20k movies) and can take a noticeable
+        // below walks the full catalogue (170k+ movies at some providers) and can take a noticeable
         // beat on a Chromecast HD; we don't want to hold the cast avatars hostage
         // behind that scan.
         val trailer = bundle.trailerYoutubeKey?.let { "https://www.youtube.com/watch?v=$it" }
@@ -221,15 +221,14 @@ class MovieDetailViewModel : ViewModel() {
             )
         }
 
-        // Second pass: the "Meer zoals dit"-rail. The repo keeps a process-lifetime index
-        // of normalised-title → channel, built once on first detail open, reused on every
-        // subsequent one. Typical match cost is now ~20 lookups instead of 50k×normalise.
+        // Second pass: the "Meer zoals dit"-rail.
         if (bundle.similar.isEmpty()) return
         val startedAt = System.currentTimeMillis()
         val matched = app.tmdbMovieDetails.matchSimilar(
             similar = bundle.similar,
             excludeChannelId = channel.id,
             dao = dao,
+            languages = settings.preferredLanguages(),
         )
         Log.i(
             TAG,

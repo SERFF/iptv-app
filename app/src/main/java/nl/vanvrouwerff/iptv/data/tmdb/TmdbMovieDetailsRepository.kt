@@ -4,8 +4,7 @@ import android.util.Log
 import java.util.Collections
 import java.util.LinkedHashMap
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.db.ChannelDao
@@ -70,19 +69,18 @@ class TmdbMovieDetailsRepository {
 
     private suspend fun fetchFresh(title: String, releaseYear: Int?): MovieDetailsBundle? {
         val query = title.trim()
-        val searchResults = TmdbClient.api.searchMovie(query = query, year = releaseYear).results
-
-        val candidates = if (searchResults.isNotEmpty()) searchResults
-        else {
-            val normalised = TmdbCatalogueMatcher.normalize(query)
-            if (normalised.isBlank() || normalised == query) {
-                emptyList()
-            } else {
-                TmdbClient.api.searchMovie(query = normalised, year = releaseYear).results
+        val normalised = TmdbCatalogueMatcher.normalize(query)
+        val queries = listOf(query, normalised).filter { it.isNotBlank() }.distinct()
+        // Providers are often a year off, so the last resort is a search without it; then only
+        // an exact title counts, or a remake or namesake would slip in.
+        val hit = queries.firstNotNullOfOrNull { q ->
+            TmdbClient.api.searchMovie(query = q, year = releaseYear).results.firstOrNull()
+        } ?: releaseYear?.let {
+            TmdbClient.api.searchMovie(query = query, year = null).results.firstOrNull { item ->
+                listOfNotNull(item.title, item.originalTitle)
+                    .any { TmdbCatalogueMatcher.normalize(it) == normalised }
             }
-        }
-
-        val hit = candidates.firstOrNull() ?: return null
+        } ?: return null
         val details = TmdbClient.api.getMovieDetails(hit.id)
 
         return MovieDetailsBundle(
@@ -127,68 +125,38 @@ class TmdbMovieDetailsRepository {
     }
 
     /**
-     * Normalised title → channel lookup for the MOVIE catalogue. Built lazily on first
-     * use and then reused for every subsequent detail open in this process, avoiding the
-     * 40+ second full-table scan + normalisation that was happening per-screen. Mutex
-     * prevents two concurrent detail opens both triggering the build.
-     */
-    @Volatile private var movieIndex: Map<String, Channel>? = null
-    private val indexBuildMutex = Mutex()
-
-    /**
-     * Match a TMDB "similar" list against the user's movie catalogue. Returns only titles
-     * they can actually play, in TMDB order. Uses a cached normalised-title index so the
-     * match is O(n) where n = similar.size, not O(catalogue × similar).
+     * The films of a TMDB "similar" list that the viewer can actually play, in TMDB order. Reads
+     * the catalogue in pages: all of it at once (170k+ films) doesn't fit in memory on a TV box.
      */
     suspend fun matchSimilar(
         similar: List<TmdbMovieItem>,
         excludeChannelId: String,
         dao: ChannelDao,
-    ): List<Channel> {
-        if (similar.isEmpty()) return emptyList()
-        val index = getOrBuildMovieIndex(dao)
-        if (index.isEmpty()) return emptyList()
-        val seen = HashSet<String>()
-        return similar.mapNotNull { item ->
-            listOfNotNull(item.title, item.originalTitle)
-                .firstNotNullOfOrNull { t ->
-                    val key = TmdbCatalogueMatcher.normalize(t)
-                    if (key.isEmpty()) null else index[key]
-                }
-                ?.takeIf { it.id != excludeChannelId && seen.add(it.id) }
+        languages: List<String>,
+    ): List<Channel> = withContext(Dispatchers.Default) {
+        val wanted = similar.map { item ->
+            listOfNotNull(item.title, item.originalTitle).map(TmdbCatalogueMatcher::normalize).filter { it.isNotEmpty() }
         }
-    }
+        val keys = wanted.flatten().toHashSet()
+        if (keys.isEmpty()) return@withContext emptyList()
 
-    private suspend fun getOrBuildMovieIndex(dao: ChannelDao): Map<String, Channel> {
-        movieIndex?.let { return it }
-        return indexBuildMutex.withLock {
-            // Double-check after acquiring the lock — another caller may have built it
-            // while we were waiting.
-            movieIndex?.let { return@withLock it }
-            withContext(Dispatchers.Default) {
-                val started = System.currentTimeMillis()
-                val rows = dao.getChannelsByType("MOVIE")
-                val index = HashMap<String, Channel>(rows.size)
-                rows.forEach { row ->
-                    val ch = row.toDomain()
-                    val key = TmdbCatalogueMatcher.normalize(ch.name)
-                    if (key.isNotEmpty()) index.putIfAbsent(key, ch)
-                }
-                Log.i(
-                    TAG,
-                    "built movie index size=${index.size} from ${rows.size} rows " +
-                        "in ${System.currentTimeMillis() - started} ms",
-                )
-                // An empty index means the catalogue hasn't landed yet; don't pin that.
-                if (index.isNotEmpty()) movieIndex = index
-                index
+        val best = HashMap<String, Pair<Int, String>>()
+        var after = 0L
+        while (true) {
+            ensureActive()
+            val page = dao.titlePage("MOVIE", after, PAGE_SIZE)
+            page.forEach { row ->
+                val key = TmdbCatalogueMatcher.normalize(row.name)
+                if (key !in keys || row.id == excludeChannelId) return@forEach
+                val rank = TmdbCatalogueMatcher.languageRank(row.groupTitle, languages)
+                if (rank < (best[key]?.first ?: Int.MAX_VALUE)) best[key] = rank to row.id
             }
+            if (page.size < PAGE_SIZE) break
+            after = page.last().rowId
         }
-    }
-
-    /** Force a rebuild on the next match call — invoked after a catalogue refresh. */
-    fun invalidateMovieIndex() {
-        movieIndex = null
+        val ids = wanted.mapNotNull { names -> names.firstNotNullOfOrNull { best[it]?.second } }.distinct()
+        val byId = dao.getChannelsByIds(ids).associateBy { it.id }
+        ids.mapNotNull { byId[it]?.toDomain() }
     }
 
     data class MovieDetailsBundle(
@@ -214,6 +182,7 @@ class TmdbMovieDetailsRepository {
         private const val TAG = "TmdbMovieDetails"
         private const val CACHE_TTL_MS: Long = 24L * 3_600_000L
         private const val MISS_TTL_MS: Long = 3_600_000L
+        private const val PAGE_SIZE = 5_000
         private const val MAX_CACHE_ENTRIES: Int = 80
         /** Netflix tops out around 8–10 faces in the cast strip; anything more is noise. */
         private const val MAX_CAST: Int = 10

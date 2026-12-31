@@ -68,6 +68,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         goImmersive()
+        // Every screen paints its own full background; drawing the window's as well costs a TV box
+        // a noticeable part of each frame.
+        window.setBackgroundDrawable(null)
+        lifecycle.addObserver(SurfaceRecovery(this))
         setContent {
             IptvTheme {
                 Box(modifier = Modifier.fillMaxSize()) {

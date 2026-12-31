@@ -280,6 +280,10 @@ class SettingsStore(private val context: Context) {
     val categoryFilter: Flow<String> =
         pref { it[CATEGORY_FILTER] ?: DEFAULT_CATEGORY_FILTER }
 
+    /** Language codes in order of preference, for titles that exist in several languages. */
+    suspend fun preferredLanguages(): List<String> =
+        (listOf("NL") + categoryFilter.first().uppercase().split(',', ';', ' ')).filter { it.isNotBlank() }.distinct()
+
     suspend fun setCategoryFilter(raw: String) {
         context.dataStore.edit { prefs ->
             prefs[CATEGORY_FILTER] = raw.trim()

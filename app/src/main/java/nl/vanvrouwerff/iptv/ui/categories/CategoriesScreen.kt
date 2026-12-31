@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.foundation.lazy.grid.TvGridCells
+import androidx.tv.foundation.lazy.grid.TvLazyGridState
 import androidx.tv.foundation.lazy.grid.TvLazyVerticalGrid
 import androidx.tv.foundation.lazy.grid.items
 import androidx.tv.foundation.lazy.list.TvLazyColumn
@@ -134,7 +135,7 @@ fun CategoriesScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (!state.loading && state.items.isNotEmpty()) {
+                if (state.itemsReady && state.items.isNotEmpty()) {
                     Text(
                         text = pluralStringResource(countRes, state.items.size, state.items.size),
                         style = MaterialTheme.typography.labelLarge,
@@ -177,15 +178,17 @@ fun CategoriesScreen(
             }
             Spacer(Modifier.width(24.dp))
             val playable = remember(state.items) { state.items.filter { it.streamUrl != null } }
-            if (!state.loading && state.items.isEmpty()) {
+            if (state.itemsReady && state.items.isEmpty()) {
                 StateMessage(
                     icon = Icons.Outlined.Info,
                     art = R.drawable.state_tv,
                     title = stringResource(R.string.categories_empty),
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
-            } else androidx.compose.runtime.key(state.selected) {
+            } else {
+                val gridState = remember(state.itemsCategory) { TvLazyGridState() }
                 TvLazyVerticalGrid(
+                    state = gridState,
                     columns = if (type == ContentType.TV) TvGridCells.Adaptive(164.dp) else TvGridCells.Adaptive(120.dp),
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     contentPadding = PaddingValues(top = 12.dp, bottom = 48.dp, start = 12.dp, end = 12.dp),

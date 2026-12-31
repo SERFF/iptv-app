@@ -14,7 +14,7 @@ import nl.vanvrouwerff.iptv.data.ContentType
  * `trailerYoutubeKey` is available the moment the hero carousel needs it (no network stall
  * on rotation).
  *
- * Fire-and-forget: errors are swallowed — the hero falls back to its Ken Burns backdrop when
+ * Fire-and-forget: errors are swallowed — the hero falls back to its backdrop when
  * the trailer isn't ready in time.
  */
 class TmdbHeroPreloader(

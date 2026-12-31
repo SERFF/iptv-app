@@ -41,8 +41,6 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
-import nl.vanvrouwerff.iptv.ui.components.rememberKenBurns
-import nl.vanvrouwerff.iptv.ui.components.scaledBy
 import nl.vanvrouwerff.iptv.ui.theme.FocusStyle
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
 import nl.vanvrouwerff.iptv.ui.theme.tvFocus
@@ -63,15 +61,13 @@ fun DetailScaffold(
     actions: @Composable RowScope.() -> Unit,
     sections: TvLazyListScope.() -> Unit,
 ) {
-    val kenBurns = rememberKenBurns(target = 1.06f)
-
     Box(modifier = Modifier.fillMaxSize().background(IptvPalette.BackgroundDeep)) {
         if (backdropUrl != null) {
             AsyncImage(
                 model = backdropUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().scaledBy(kenBurns),
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
             Box(

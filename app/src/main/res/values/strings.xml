@@ -233,7 +233,7 @@
     <string name="import_saving">%1$s items opslaan…</string>
     <string name="settings_screen_title">Instellingen</string>
     <string name="settings_section_source">Bron</string>
-    <string name="settings_section_display">Afspelen</string>
+    <string name="settings_section_display">Weergave</string>
     <string name="settings_section_refresh">Vernieuwen</string>
     <string name="settings_start_channel_title">Starten met de laatste zender</string>
     <string name="settings_start_channel_body">Zet bij het openen meteen de zender aan die je het laatst keek. BACK brengt je naar het beginscherm.</string>

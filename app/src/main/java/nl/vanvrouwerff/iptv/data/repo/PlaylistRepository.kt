@@ -6,7 +6,7 @@ import nl.vanvrouwerff.iptv.data.epg.XmltvParser
 
 data class PlaylistSnapshot(
     val channels: List<Channel>,
-    /** EPG programmes, when the source provides them (Xtream's xmltv.php). Best-effort. */
+    /** EPG programmes, when the source provides them (Xtream's xmltv.php, or the guide an M3U refers to). Best-effort. */
     val programmes: List<nl.vanvrouwerff.iptv.data.db.ProgrammeEntity> = emptyList(),
     val etag: String? = null,
     val lastModified: String? = null,

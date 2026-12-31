@@ -55,6 +55,18 @@ object M3uParser {
         return channels
     }
 
+    /** The guide (XMLTV) a playlist refers to in its first line, under one of the usual names. */
+    fun guideUrl(header: String): String? {
+        if (!header.trimStart('\uFEFF', ' ').startsWith("#EXTM3U")) return null
+        val attrs = attrRegex.findAll(header).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+        return GUIDE_ATTRIBUTES.firstNotNullOfOrNull { attrs[it] }
+            ?.split(',')
+            ?.map { it.trim() }
+            ?.firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
+    }
+
+    private val GUIDE_ATTRIBUTES = listOf("x-tvg-url", "url-tvg", "tvg-url")
+
     private fun parseExtInf(line: String): PendingEntry {
         val commaIdx = indexOfNameSeparator(line)
         val header = if (commaIdx >= 0) line.substring(0, commaIdx) else line
