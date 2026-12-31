@@ -8,6 +8,8 @@ class Housekeeping(private val dao: ChannelDao) {
 
     suspend fun run(now: Long = System.currentTimeMillis()) {
         dropExpiredReplays(now)
+        dao.deleteAbandonedProgress(before = now - ABANDONED_AFTER_MS)
+        dao.deleteOrphanedEpisodes(before = now - ABANDONED_AFTER_MS)
     }
 
     /** Positions in replayed programmes that the archive no longer has. */
@@ -21,6 +23,7 @@ class Housekeeping(private val dao: ChannelDao) {
     }
 
     private companion object {
+        const val ABANDONED_AFTER_MS = 365L * 24 * 3_600_000L
         const val IDS_PER_QUERY = 500
     }
 }

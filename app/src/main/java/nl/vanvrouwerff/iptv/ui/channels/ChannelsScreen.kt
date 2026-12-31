@@ -59,6 +59,9 @@ import nl.vanvrouwerff.iptv.ui.components.ContextMenuItem
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -184,6 +187,8 @@ fun ChannelsScreen(
 ) {
     val state by vm.state.collectAsState()
     val hoverChannel by vm.settledHoverChannel.collectAsState()
+    // Passed on as it is: read only by the cards that show it.
+    val nowPlaying = vm.nowPlaying.collectAsStateWithLifecycle()
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -211,6 +216,7 @@ fun ChannelsScreen(
 
                 else -> NetflixLayout(
                     state = state,
+                    nowPlaying = nowPlaying,
                     hoverChannel = hoverChannel,
                     focusMemoryFor = vm::focusMemoryFor,
                     onRememberFocus = vm::rememberFocus,
@@ -245,6 +251,7 @@ fun ChannelsScreen(
 @Composable
 private fun NetflixLayout(
     state: ChannelsUiState,
+    nowPlaying: State<Map<String, NowPlaying>>,
     hoverChannel: Channel?,
     focusMemoryFor: (ContentType) -> RailFocusMemory?,
     onRememberFocus: (ContentType, RailFocusMemory?) -> Unit,
@@ -423,6 +430,7 @@ private fun NetflixLayout(
                                 )
                             else -> RailsView(
                                 state = state,
+                                nowPlaying = nowPlaying,
                                 railsListState = railsListState,
                                 focusController = focusController,
                                 hoverChannel = hoverChannel,
@@ -550,6 +558,7 @@ private fun KeyHintStrip(
 @Composable
 private fun RailsView(
     state: ChannelsUiState,
+    nowPlaying: State<Map<String, NowPlaying>>,
     railsListState: androidx.tv.foundation.lazy.list.TvLazyListState =
         androidx.tv.foundation.lazy.list.rememberTvLazyListState(),
     focusController: RailFocusController? = null,
@@ -599,7 +608,7 @@ private fun RailsView(
                 results = state.searchResults,
                 programmes = state.programmeResults,
                 reminderKeys = state.reminderKeys,
-                nowPlayingByEpgId = state.nowPlayingByEpgId,
+                nowPlaying = nowPlaying,
                 onPlay = { ch, list ->
                     onRememberSearch()
                     onPlay(ch, list)
@@ -654,7 +663,7 @@ private fun RailsView(
                         hoverChannel = hoverChannel,
                         trailersEnabled = state.trailersAutoplay,
                         lastWatchedId = state.lastWatchedId,
-                        nowPlayingByEpgId = state.nowPlayingByEpgId,
+                        nowPlaying = nowPlaying,
                         progressById = state.progressById,
                         onPlay = { ch ->
                             when (ch.type) {
@@ -676,7 +685,7 @@ private fun RailsView(
                         contentType = state.selectedType,
                         progressById = state.progressById,
                         onHover = onHover,
-                        nowPlayingByEpgId = state.nowPlayingByEpgId,
+                        nowPlaying = nowPlaying,
                         onPlay = { ch ->
                             if (rail.isDirectPlay) {
                                 // "Verder kijken": skip the detail screen; auto-resume.
@@ -713,7 +722,7 @@ private fun RailsView(
                         contentType = state.selectedType,
                         progressById = state.progressById,
                         onHover = onHover,
-                        nowPlayingByEpgId = state.nowPlayingByEpgId,
+                        nowPlaying = nowPlaying,
                         onPlay = { ch ->
                             if (rail.isDirectPlay) {
                                 // "Verder kijken": skip the detail screen; auto-resume.
@@ -881,7 +890,7 @@ private fun SearchResultsView(
     results: List<Channel>,
     programmes: List<ProgrammeHit>,
     reminderKeys: Set<String>,
-    nowPlayingByEpgId: Map<String, NowPlaying>,
+    nowPlaying: State<Map<String, NowPlaying>>,
     onPlay: (Channel, List<Channel>) -> Unit,
     onProgramme: (ProgrammeHit) -> Unit,
 ) {
@@ -950,8 +959,8 @@ private fun SearchResultsView(
                             ContentType.TV -> LogoCard(
                                 channel = channel,
                                 width = SEARCH_LOGO_WIDTH,
-                                progressFraction = channel.epgChannelId?.let { nowPlayingByEpgId[it]?.progress },
-                                nowPlaying = channel.epgChannelId?.let { nowPlayingByEpgId[it]?.title },
+                                progressFraction = onAir(channel, nowPlaying)?.progress,
+                                nowPlaying = onAir(channel, nowPlaying)?.title,
                                 onClick = {
                                     if (channel.streamUrl != null) onPlay(channel, playable)
                                 },
@@ -1556,7 +1565,7 @@ private fun HeroCarousel(
     hoverChannel: Channel? = null,
     trailersEnabled: Boolean = true,
     lastWatchedId: String?,
-    nowPlayingByEpgId: Map<String, NowPlaying>,
+    nowPlaying: State<Map<String, NowPlaying>>,
     progressById: Map<String, Float>,
     onPlay: (Channel) -> Unit,
     onMoreInfo: (Channel) -> Unit,
@@ -1639,7 +1648,7 @@ private fun HeroCarousel(
             HeroBanner(
                 channel = channel,
                 isLastWatched = channel.id == lastWatchedId,
-                nowPlaying = channel.epgChannelId?.let { nowPlayingByEpgId[it]?.title },
+                nowPlaying = onAir(channel, nowPlaying)?.title,
                 progressFraction = progressById[channel.id],
                 focusRequester = focusRequester,
                 hoverChannel = hoverChannel,
@@ -1992,6 +2001,14 @@ private fun AccentPill(text: String) {
     }
 }
 
+/** What is on [channel] now. Recomposes the caller only when that changes, not on every tick. */
+@Composable
+private fun onAir(channel: Channel, nowPlaying: State<Map<String, NowPlaying>>?): NowPlaying? {
+    val key = channel.epgChannelId
+    if (key == null || nowPlaying == null) return null
+    return remember(key, nowPlaying) { derivedStateOf { nowPlaying.value[key] } }.value
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun RailRow(
@@ -2001,7 +2018,7 @@ private fun RailRow(
     onContextMenu: (Channel) -> Unit = {},
     contentType: ContentType,
     progressById: Map<String, Float>,
-    nowPlayingByEpgId: Map<String, NowPlaying> = emptyMap(),
+    nowPlaying: State<Map<String, NowPlaying>>? = null,
     onPlay: (Channel) -> Unit,
     onHover: ((Channel?) -> Unit)? = null,
 ) {
@@ -2066,7 +2083,7 @@ private fun RailRow(
             ) {
                 itemsIndexed(rail.channels, key = { _, ch -> ch.id }) { i, channel ->
                     val progress = progressById[channel.id]
-                    val onAir = channel.epgChannelId?.let { nowPlayingByEpgId[it] }
+                    val onAir = onAir(channel, nowPlaying)
                     val requester = cardRequesterFor(channel, restoreId, focusController)
                     val onFocused: () -> Unit = { focusController?.onCardFocused(rail.title, channel, i) }
                     val onBlurred: () -> Unit = { focusController?.onCardBlurred(channel.id) }

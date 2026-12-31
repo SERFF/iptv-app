@@ -1,0 +1,40 @@
+# Tests en build bij elke push en pull request. Gebruikt geen geheimen: zonder local.properties
+# staan TMDB en foutmeldingen uit en is de release met de debugsleutel ondertekend.
+name: Test en build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Tests
+        run: ./gradlew testDebugUnitTest
+      - name: Debug en release bouwen
+        run: ./gradlew assembleDebug assembleRelease
+      - name: Testverslag bewaren
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testverslag
+          path: app/build/reports/tests
+          retention-days: 7

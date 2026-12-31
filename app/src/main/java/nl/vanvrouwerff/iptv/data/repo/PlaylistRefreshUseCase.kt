@@ -174,13 +174,13 @@ class PlaylistRefreshUseCase(
         val notUpdated = snapshot.failedTypes.keys + emptied
         // Keep what we have for those, unless it belongs to another source.
         val keep = if (newSource) emptyList() else notUpdated.map { it.name }
-        dao.replaceAll(channels, categories, keepTypes = keep, newSource = newSource)
+        val diff = dao.replaceAll(channels, categories, keepTypes = keep, newSource = newSource)
         if (newSource) {
             dao.clearProgrammes()
             dao.clearSeriesInfoCache()
         }
         val t2 = SystemClock.elapsedRealtime()
-        Log.i(TAG, "replaceAll persisted ${channels.size} rows in ${t2 - t1}ms")
+        Log.i(TAG, "Catalogue of ${channels.size}: ${diff.write.size} written, ${diff.remove.size} removed in ${t2 - t1}ms")
 
         // Commit the catalogue + validators now so a crash during the EPG write doesn't
         // force a full re-fetch on next launch.

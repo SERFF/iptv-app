@@ -95,8 +95,6 @@ data class ChannelsUiState(
     val lastRefreshAtMs: Long = 0L,
     val lastWatchedId: String? = null,
     val favoriteIds: Set<String> = emptySet(),
-    /** EPG channel key (tvg-id) → programme on air. */
-    val nowPlayingByEpgId: Map<String, NowPlaying> = emptyMap(),
     /**
      * Movies AND series episodes the user has started but not finished, sorted by most
      * recently updated. Episodes are represented as Channel objects with id prefixed
@@ -324,6 +322,24 @@ class ChannelsViewModel : ViewModel() {
 
     private val _state = MutableStateFlow(ChannelsUiState())
     val state: StateFlow<ChannelsUiState> = _state.asStateFlow()
+
+    /**
+     * EPG channel key (tvg-id) → programme on air. The table is static, only the clock moves on
+     * every minute. Apart from [state], so that tick only touches the cards that show it, and it
+     * stands still while nobody is looking.
+     */
+    val nowPlaying: StateFlow<Map<String, NowPlaying>> = flow {
+        while (true) {
+            emit(System.currentTimeMillis())
+            delay(EPG_TICK_MS)
+        }
+    }
+        .flatMapLatest { now -> dao.observeNowPlaying(now).map { list -> now to list } }
+        .map { (now, list) ->
+            list.associate { it.channelKey to NowPlaying(it.title, fraction(now - it.startMs, it.stopMs - it.startMs)) }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     // Hover-focused channel for the hero-backdrop swap (Phase 2). Set when a rail card
     // gains focus, cleared on focus-loss. Kept separate from `_state` so rapid focus
@@ -589,24 +605,6 @@ class ChannelsViewModel : ViewModel() {
             .onEach { p -> _state.update { it.copy(importProgress = p) } }
             .launchIn(viewModelScope)
 
-        // EPG "now playing" per channel. We tick the clock every minute so the list stays
-        // current without needing to refetch XMLTV — the table is static, only the
-        // `now` cutoff moves.
-        val nowTicker = flow {
-            while (true) {
-                emit(System.currentTimeMillis())
-                delay(EPG_TICK_MS)
-            }
-        }
-        nowTicker
-            .flatMapLatest { now -> dao.observeNowPlaying(now).map { list -> now to list } }
-            .map { (now, list) ->
-                list.associate { it.channelKey to NowPlaying(it.title, fraction(now - it.startMs, it.stopMs - it.startMs)) }
-            }
-            .flowOn(Dispatchers.Default)
-            .onEach { map -> _state.update { it.copy(nowPlayingByEpgId = map) } }
-            .launchIn(viewModelScope)
-
         dao.observeChannelCount()
             .onEach { count ->
                 _state.update {
@@ -682,9 +680,7 @@ class ChannelsViewModel : ViewModel() {
         )
 
         // Derived view fields (rails, hero, favoriteChannels, playableChannels). Computed
-        // off-main once per input change, NOT per recompose. Crucially, the EPG ticker
-        // (which writes nowPlayingByEpgId) is not in the input set, so rails don't get
-        // rebuilt every minute just because "Now on" labels updated.
+        // off-main once per input change, NOT per recompose.
         _state
             .map { s ->
                 DerivationInputs(

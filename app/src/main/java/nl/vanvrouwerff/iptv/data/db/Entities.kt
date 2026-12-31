@@ -70,22 +70,6 @@ data class FavoriteEntity(
     val position: Long = addedAt,
 )
 
-/**
- * "Bewaar voor later" list, profile-scoped. Separate from [FavoriteEntity] so the user can
- * keep a curated favourites list AND a queue of things they intend to watch without the
- * two sets overlapping. Phase 7.
- */
-@Entity(
-    tableName = "watchlist",
-    primaryKeys = ["profileId", "channelId"],
-    indices = [Index("profileId")],
-)
-data class WatchlistEntity(
-    val profileId: String,
-    val channelId: String,
-    val addedAt: Long,
-)
-
 @Entity(
     tableName = "watch_progress",
     primaryKeys = ["profileId", "channelId"],
@@ -133,13 +117,6 @@ data class WatchedEpisodeEntity(
     val coverUrl: String?,
     val durationSecs: Long,
     val firstWatchedAt: Long,
-)
-
-/** Lightweight projection used by replaceAll() to preserve addedAt across refreshes. */
-data class ChannelAddedAtRow(
-    val id: String,
-    val type: String,
-    val addedAt: Long,
 )
 
 /** Join row for continue-watching, carrying the progress timestamp for cross-type sort. */

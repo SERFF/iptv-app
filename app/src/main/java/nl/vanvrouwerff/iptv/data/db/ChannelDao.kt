@@ -80,9 +80,6 @@ interface ChannelDao {
     @Query("SELECT * FROM categories WHERE type = :type ORDER BY sortIndex ASC")
     fun observeCategoriesByType(type: String): Flow<List<CategoryEntity>>
 
-    @Query("DELETE FROM channels WHERE type NOT IN (:keepTypes)")
-    suspend fun clearChannels(keepTypes: List<String>)
-
     @Query("DELETE FROM categories WHERE type NOT IN (:keepTypes)")
     suspend fun clearCategories(keepTypes: List<String>)
 
@@ -94,9 +91,6 @@ interface ChannelDao {
 
     @Query("SELECT DISTINCT type FROM channels")
     suspend fun storedTypes(): List<String>
-
-    @Query("SELECT id, type, addedAt FROM channels")
-    suspend fun getAddedAtSnapshot(): List<ChannelAddedAtRow>
 
     /**
      * Channels added in the past [windowMs] milliseconds, sorted newest-first, capped to
@@ -121,9 +115,20 @@ interface ChannelDao {
         limit: Int,
     ): Flow<List<ChannelEntity>>
 
+    /** Catalogue rows in no particular order, a page at a time: all of it at once is too much to hold. */
+    @Query("SELECT rowid AS rowId, * FROM channels WHERE rowid > :after ORDER BY rowid LIMIT :limit")
+    suspend fun channelPage(after: Long, limit: Int): List<StoredChannelRow>
+
+    @Query("DELETE FROM channels WHERE id IN (:ids)")
+    suspend fun deleteChannels(ids: List<String>)
+
+    @Query("SELECT * FROM categories")
+    suspend fun allCategories(): List<CategoryEntity>
+
     /**
-     * Replaces the catalogue. Rows of [keepTypes] are left alone (nothing usable came in for them). With
-     * [newSource] nothing counts as "new": it is a different catalogue, not an update.
+     * Brings the catalogue up to date, writing only what differs. Rows of [keepTypes] are left
+     * alone (nothing usable came in for them). With [newSource] nothing counts as "new": it is a
+     * different catalogue, not an update.
      */
     @Transaction
     suspend fun replaceAll(
@@ -131,33 +136,26 @@ interface ChannelDao {
         categories: List<CategoryEntity>,
         keepTypes: List<String> = emptyList(),
         newSource: Boolean = false,
-    ) {
-        // Preserve addedAt across refreshes: a channel that already existed keeps its
-        // original timestamp, only genuinely-new IDs get a fresh `now`. Without this the
-        // "Nieuw in je catalogus" rail would re-flood with every catalogue refresh.
-        // On the very first import nothing is "new" — stamp 0 so the rail stays empty
-        // instead of listing an arbitrary slice of the whole catalogue.
-        val now = System.currentTimeMillis()
-        val snapshot = getAddedAtSnapshot()
-        val existing = snapshot.associate { it.id to it.addedAt }
-        val knownTypes = snapshot.mapTo(HashSet()) { it.type }
-        val merged = channels.map { ch ->
-            val previous = existing[ch.id]
-            when {
-                newSource || ch.type !in knownTypes -> ch.copy(addedAt = 0L)
-                previous != null -> ch.copy(addedAt = previous)
-                else -> ch.copy(addedAt = now)
-            }
+    ): CatalogueDiff {
+        val builder = CatalogueDiff.Builder(channels, keepTypes, newSource)
+        var after = Long.MIN_VALUE
+        while (true) {
+            val page = channelPage(after, PAGE)
+            if (page.isEmpty()) break
+            page.forEach { builder.stored(it.channel) }
+            after = page.last().rowId
         }
-        clearChannels(keepTypes)
-        clearCategories(keepTypes)
-        insertCategories(categories)
-        // Chunk large inserts. Room does per-row binds on a prepared statement, so the
-        // driver allocates a 200k-row ArrayList of bindings up front when passed one
-        // giant list — measurable GC pressure on the Formuler. Chunking at 1 000 keeps
-        // peak allocations low without adding round-trips that matter. Still one outer
-        // @Transaction, so Flow observers only fire once on commit.
-        merged.chunked(1000).forEach { insertChannels(it) }
+        val diff = builder.build(now = System.currentTimeMillis())
+        diff.remove.chunked(PAGE).forEach { deleteChannels(it) }
+        // Chunked: one giant list makes Room bind everything up front, which is measurable
+        // memory pressure on the Formuler. Still one transaction, so observers fire once.
+        diff.write.chunked(1000).forEach { insertChannels(it) }
+
+        if (allCategories().filterTo(HashSet()) { it.type !in keepTypes } != categories.toHashSet()) {
+            clearCategories(keepTypes)
+            insertCategories(categories)
+        }
+        return diff
     }
 
     /** Favourite ids in the user's chosen order. */
@@ -194,32 +192,6 @@ interface ChannelDao {
 
     @Query("DELETE FROM favorites WHERE profileId = :profileId AND channelId = :id")
     suspend fun removeFavorite(profileId: String, id: String)
-
-    // ── Watchlist ("Bewaar voor later", Phase 7) ─────────────────────────
-
-    @Query("SELECT channelId FROM watchlist WHERE profileId = :profileId")
-    fun observeWatchlistIds(profileId: String): Flow<List<String>>
-
-    @Query(
-        "INSERT OR IGNORE INTO watchlist (profileId, channelId, addedAt) " +
-            "VALUES (:profileId, :id, :now)",
-    )
-    suspend fun addWatchlist(
-        profileId: String,
-        id: String,
-        now: Long = System.currentTimeMillis(),
-    )
-
-    @Query("DELETE FROM watchlist WHERE profileId = :profileId AND channelId = :id")
-    suspend fun removeWatchlist(profileId: String, id: String)
-
-    @Query(
-        "SELECT c.* FROM channels c " +
-            "JOIN watchlist w ON c.id = w.channelId " +
-            "WHERE w.profileId = :profileId AND c.type = :type " +
-            "ORDER BY w.addedAt DESC LIMIT 30",
-    )
-    fun observeWatchlistChannels(profileId: String, type: String): Flow<List<ChannelEntity>>
 
     @Query("SELECT * FROM channels WHERE id = :id LIMIT 1")
     suspend fun getChannelById(id: String): ChannelEntity?
@@ -365,6 +337,18 @@ interface ChannelDao {
     @Query("DELETE FROM watch_progress WHERE channelId IN (:ids)")
     suspend fun deleteProgressOf(ids: List<String>)
 
+    /** Titles somebody stopped halfway before [before]. What was seen to the end keeps its mark. */
+    @Query("DELETE FROM watch_progress WHERE updatedAt < :before AND positionMs < durationMs * 0.95")
+    suspend fun deleteAbandonedProgress(before: Long)
+
+    /** Details of episodes for "Verder kijken" that no position refers to any more. */
+    @Query(
+        "DELETE FROM watched_episodes WHERE firstWatchedAt < :before AND NOT EXISTS (" +
+            "SELECT 1 FROM watch_progress w WHERE w.profileId = watched_episodes.profileId " +
+            "AND w.channelId = watched_episodes.episodeId)",
+    )
+    suspend fun deleteOrphanedEpisodes(before: Long)
+
     // Reminders.
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -476,6 +460,14 @@ interface ChannelDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putTmdbPopularCache(entry: TmdbPopularCacheEntity)
 }
+
+/** Rows per page or per list of ids; SQLite on Android 10 takes at most 999 parameters. */
+private const val PAGE = 900
+
+data class StoredChannelRow(
+    val rowId: Long,
+    @androidx.room.Embedded val channel: ChannelEntity,
+)
 
 /** Title on air per EPG channel; a projection so thousands of channels stay cheap. */
 data class NowPlayingRow(

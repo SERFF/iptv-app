@@ -35,7 +35,6 @@ interface ProfileDao {
         deleteFavoritesFor(id)
         deleteProgressFor(id)
         deleteWatchedEpisodesFor(id)
-        deleteWatchlistFor(id)
         deleteRemindersFor(id)
         deletePlaybackChoicesFor(id)
         deleteProfile(id)
@@ -52,9 +51,6 @@ interface ProfileDao {
 
     @Query("DELETE FROM watched_episodes WHERE profileId = :id")
     suspend fun deleteWatchedEpisodesFor(id: String)
-
-    @Query("DELETE FROM watchlist WHERE profileId = :id")
-    suspend fun deleteWatchlistFor(id: String)
 
     @Query("DELETE FROM playback_choices WHERE profileId = :id")
     suspend fun deletePlaybackChoicesFor(id: String)
