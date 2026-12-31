@@ -17,6 +17,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -58,6 +59,7 @@ import nl.vanvrouwerff.iptv.ui.theme.IptvTheme
 class PlayerActivity : ComponentActivity() {
 
     private var player: ExoPlayer? = null
+    private var session: PlaybackSession? = null
     /**
      * Live ref to the embedded PlayerView. Stored so onKeyDown can forward D-pad events to
      * the built-in controller (seek, pause, subtitle button) that the user can't otherwise
@@ -524,6 +526,13 @@ class PlayerActivity : ComponentActivity() {
         })
         player = p
         playerViewRef?.player = p
+        session = PlaybackSession(
+            context = this,
+            player = p,
+            onStep = { channelStep(it) },
+            hasNext = { stepIndex(currentIndex, +1, channels.size, wraps = isLive()) != null },
+            hasPrevious = { stepIndex(currentIndex, -1, channels.size, wraps = isLive()) != null },
+        )
         playChannel(currentIndex, initialResumeMs)
         p.playWhenReady = true
         startProgressLoop()
@@ -611,9 +620,9 @@ class PlayerActivity : ComponentActivity() {
         applyTsFlags(channel)
         watchForPicture(channel)
         if (resumeMs > 0L) {
-            p.setMediaItem(mediaItem(url), resumeMs)
+            p.setMediaItem(mediaItem(channel, url), resumeMs)
         } else {
-            p.setMediaItem(mediaItem(url))
+            p.setMediaItem(mediaItem(channel, url))
         }
         p.prepare()
         val app = IptvApp.get()
@@ -646,10 +655,15 @@ class PlayerActivity : ComponentActivity() {
      * Stored addresses have no login in them; it is filled in here and nowhere else. Headers the
      * playlist asks for go along with every request of this item, so also for its segments.
      */
-    private fun mediaItem(stored: String): MediaItem {
+    private fun mediaItem(channel: Channel, stored: String): MediaItem {
         val (url, headers) = StreamHeaders.split(StreamAddress.open(stored, source))
         http.setDefaultRequestProperties(headers)
-        return MediaItem.fromUri(url)
+        // Only names here: this part is shown to the system and to other apps.
+        val about = MediaMetadata.Builder()
+            .setTitle(channel.name)
+            .setArtist(seriesMeta?.seriesName?.takeIf { channel.type == ContentType.SERIES && it.isNotBlank() })
+            .build()
+        return MediaItem.Builder().setUri(url).setMediaMetadata(about).build()
     }
 
     /** Only channels that stay on for a while; zapping past one doesn't count as watching. */
@@ -745,7 +759,7 @@ class PlayerActivity : ComponentActivity() {
         val channel = channels.getOrNull(currentIndex)
         channel?.let(::applyTsFlags)
         // Live joins the broadcast afresh (also after it "ended"); films resume where they were.
-        if (channel?.type == ContentType.TV) channel.streamUrl?.let { p.setMediaItem(mediaItem(it)) }
+        if (channel?.type == ContentType.TV) channel.streamUrl?.let { p.setMediaItem(mediaItem(channel, it)) }
         p.prepare()
         p.playWhenReady = true
     }
@@ -859,7 +873,7 @@ class PlayerActivity : ComponentActivity() {
      * can hit the provider's connection limit.
      */
     private fun channelStep(delta: Int, settle: Boolean = true) {
-        val isLive = channels.getOrNull(currentIndex)?.type == ContentType.TV
+        val isLive = isLive()
         val next = stepIndex(pendingZap ?: currentIndex, delta, channels.size, wraps = isLive) ?: return
         if (isLive && settle) {
             pendingZap = next
@@ -873,6 +887,8 @@ class PlayerActivity : ComponentActivity() {
         }
         showBanner(channels[next], next)
     }
+
+    private fun isLive() = channels.getOrNull(currentIndex)?.type == ContentType.TV
 
     private fun commitZap() {
         val index = pendingZap ?: return
@@ -1374,6 +1390,8 @@ class PlayerActivity : ComponentActivity() {
         nextEpisodeJob = null
         nextEpisodeInfo = null
         playerViewRef?.player = null
+        session?.release()
+        session = null
         player?.release()
         player = null
     }
