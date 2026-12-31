@@ -12,6 +12,8 @@
 
     <string name="wizard_welcome_title">Welkom bij IPTV</string>
     <string name="wizard_welcome_body">Koppel je provider en kijk tv, films en series op één plek. Scan de code met je telefoon, dat is het snelst.</string>
+    <string name="wizard_login_lost_title">Log opnieuw in</string>
+    <string name="wizard_login_lost_body">De app kan je opgeslagen wachtwoord niet meer lezen. Vul je gegevens opnieuw in. Je profielen, favorieten en kijkposities zijn er nog.</string>
     <string name="wizard_configure">Zelf invullen op de tv</string>
     <string name="wizard_keyboard_hint">Met een USB- of bluetooth-toetsenbord typ je hier ook vlot.</string>
 

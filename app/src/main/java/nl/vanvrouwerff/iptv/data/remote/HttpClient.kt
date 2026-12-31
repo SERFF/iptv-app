@@ -6,6 +6,8 @@ import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFact
 import kotlinx.serialization.json.Json
 import nl.vanvrouwerff.iptv.BuildConfig
 import okhttp3.Cache
+import okhttp3.CacheControl
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -40,9 +42,23 @@ object HttpClient {
             // 20 MB disk-cache for API responses (get_series_info, get_vod_info). Saves a
             // full round-trip every time the user re-opens a detail they've seen recently.
             .cache(Cache(cacheDir, 20L * 1024 * 1024))
+            // The cache writes down the whole address, so nothing with a login may go in.
+            .addInterceptor { chain ->
+                val request = chain.request()
+                chain.proceed(if (hasLogin(request.url)) request.newBuilder().cacheControl(NO_STORE).build() else request)
+            }
             .addInterceptor(loggingInterceptor())
             .build()
     }
+
+    fun clearCache() {
+        runCatching { okHttp.cache?.evictAll() }
+    }
+
+    val NO_STORE: CacheControl = CacheControl.Builder().noStore().build()
+
+    internal fun hasLogin(url: HttpUrl): Boolean =
+        url.queryParameter("password") != null || credentialPath.containsMatchIn(url.encodedPath)
 
     private fun buildUncached(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)

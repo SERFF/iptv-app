@@ -18,6 +18,7 @@ import nl.vanvrouwerff.iptv.data.settings.PhoneSetupServer
 import nl.vanvrouwerff.iptv.IptvApp
 import nl.vanvrouwerff.iptv.R
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
+import nl.vanvrouwerff.iptv.data.settings.SourceState
 import nl.vanvrouwerff.iptv.data.xtream.XtreamAccount
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -71,7 +72,8 @@ class SettingsViewModel : ViewModel() {
 
     init {
         viewModelScope.launch {
-            val current = app.settings.sourceConfig.first()
+            val stored = app.settings.sourceState.first()
+            val current = (stored as? SourceState.Ready)?.config
             initialSource = current
             when (current) {
                 is SourceConfig.M3u -> _state.update { it.copy(type = SourceType.M3u, m3uUrl = current.url) }
@@ -83,7 +85,16 @@ class SettingsViewModel : ViewModel() {
                         password = current.password,
                     )
                 }
-                null -> Unit
+                // The login can't be read any more: fill in what is still known.
+                null -> (stored as? SourceState.Locked)?.let { lost ->
+                    _state.update {
+                        it.copy(
+                            type = if (lost.isM3u) SourceType.M3u else SourceType.Xtream,
+                            host = lost.host,
+                            username = lost.username,
+                        )
+                    }
+                }
             }
             initialCategoryFilter = app.settings.categoryFilter.first()
             _state.update {

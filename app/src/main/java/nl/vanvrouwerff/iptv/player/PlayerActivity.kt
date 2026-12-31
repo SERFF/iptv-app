@@ -62,6 +62,8 @@ import nl.vanvrouwerff.iptv.data.db.WatchProgressEntity
 import nl.vanvrouwerff.iptv.data.db.WatchedEpisodeEntity
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.remote.NetErrors
+import nl.vanvrouwerff.iptv.data.settings.SourceConfig
+import nl.vanvrouwerff.iptv.data.settings.StreamAddress
 import nl.vanvrouwerff.iptv.goImmersive
 import nl.vanvrouwerff.iptv.data.db.toDomain
 import nl.vanvrouwerff.iptv.ui.theme.IptvTheme
@@ -124,6 +126,9 @@ class PlayerActivity : ComponentActivity() {
     /** General player settings, and what was set for single channels, films and series. */
     private var preferences: PlayerPreferences? = null
     private val choices = mutableMapOf<String, PlaybackChoice>()
+
+    /** Whose login goes into the stream addresses. */
+    private var source: SourceConfig? = null
     private var seekJob: Job? = null
     private var startJob: Job? = null
     private var errorOverlay by mutableStateOf<ErrorState?>(null)
@@ -424,6 +429,7 @@ class PlayerActivity : ComponentActivity() {
         startJob = lifecycleScope.launch {
             // Before prepare(): applied later they'd switch track or tunneling on a running stream.
             val preferences = loadPlayerPreferences()
+            source = IptvApp.get().settings.sourceConfig.first()
             choices.clear()
             dao.playbackChoices(IptvApp.get().activeProfileId.value).forEach { choices[it.itemKey] = PlaybackChoice.of(it) }
             val resume = pendingResumeMs
@@ -744,9 +750,9 @@ class PlayerActivity : ComponentActivity() {
         applyTsFlags(channel)
         watchForPicture(channel)
         if (resumeMs > 0L) {
-            p.setMediaItem(MediaItem.fromUri(url), resumeMs)
+            p.setMediaItem(mediaItem(url), resumeMs)
         } else {
-            p.setMediaItem(MediaItem.fromUri(url))
+            p.setMediaItem(mediaItem(url))
         }
         p.prepare()
         val app = IptvApp.get()
@@ -774,6 +780,9 @@ class PlayerActivity : ComponentActivity() {
             }
         }
     }
+
+    /** Stored addresses have no login in them; it is filled in here and nowhere else. */
+    private fun mediaItem(stored: String): MediaItem = MediaItem.fromUri(StreamAddress.open(stored, source))
 
     /** Only channels that stay on for a while; zapping past one doesn't count as watching. */
     private fun rememberRecent(channel: Channel) {
@@ -868,7 +877,7 @@ class PlayerActivity : ComponentActivity() {
         val channel = channels.getOrNull(currentIndex)
         channel?.let(::applyTsFlags)
         // Live joins the broadcast afresh (also after it "ended"); films resume where they were.
-        if (channel?.type == ContentType.TV) channel.streamUrl?.let { p.setMediaItem(MediaItem.fromUri(it)) }
+        if (channel?.type == ContentType.TV) channel.streamUrl?.let { p.setMediaItem(mediaItem(it)) }
         p.prepare()
         p.playWhenReady = true
     }

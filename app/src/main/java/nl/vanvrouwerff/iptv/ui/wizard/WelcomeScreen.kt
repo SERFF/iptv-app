@@ -35,9 +35,12 @@ import nl.vanvrouwerff.iptv.ui.components.Motion
 import nl.vanvrouwerff.iptv.ui.settings.PhoneSetupPanel
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
 
-/** First run: scan with the phone (by far the easiest), or type with the remote. */
+/**
+ * First run: scan with the phone (by far the easiest), or type with the remote. Also when the
+ * stored login can't be read any more ([loginLost]); everything else is still there then.
+ */
 @Composable
-fun WelcomeScreen(onConfigure: () -> Unit) {
+fun WelcomeScreen(loginLost: Boolean = false, onConfigure: () -> Unit) {
     // A form sent from the phone lands in Instellingen: go there so it can be tested/saved.
     val phoneSubmission by PhoneSetupServer.submission.collectAsState()
     LaunchedEffect(phoneSubmission) { if (phoneSubmission != null) onConfigure() }
@@ -59,13 +62,13 @@ fun WelcomeScreen(onConfigure: () -> Unit) {
                 )
                 Spacer(Modifier.height(24.dp))
                 Text(
-                    text = stringResource(R.string.wizard_welcome_title),
+                    text = stringResource(if (loginLost) R.string.wizard_login_lost_title else R.string.wizard_welcome_title),
                     style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
                     color = IptvPalette.TextPrimary,
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = stringResource(R.string.wizard_welcome_body),
+                    text = stringResource(if (loginLost) R.string.wizard_login_lost_body else R.string.wizard_welcome_body),
                     style = MaterialTheme.typography.bodyLarge,
                     color = IptvPalette.TextSecondary,
                 )

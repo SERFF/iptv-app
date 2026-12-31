@@ -29,7 +29,7 @@ object XtreamUrls {
         return stream(host, kind, username, password, segments.last())
     }
 
-    private val STREAM_KINDS = setOf("live", "movie", "series")
+    internal val STREAM_KINDS = setOf("live", "movie", "series")
 
     /**
      * Catch-up as a finished HLS playlist:

@@ -17,7 +17,7 @@ import nl.vanvrouwerff.iptv.data.xtream.XtreamApi
 import nl.vanvrouwerff.iptv.data.xtream.XtreamEpisode
 import nl.vanvrouwerff.iptv.data.xtream.XtreamSeriesInfoMeta
 import nl.vanvrouwerff.iptv.data.xtream.XtreamSeriesInfoResponse
-import nl.vanvrouwerff.iptv.data.xtream.XtreamUrls
+import nl.vanvrouwerff.iptv.data.settings.StreamAddress
 import nl.vanvrouwerff.iptv.ui.seriesdetail.Episode
 import nl.vanvrouwerff.iptv.ui.seriesdetail.SeriesSeason
 
@@ -105,7 +105,7 @@ class SeriesRepository(private val dao: ChannelDao) {
                 seasonNumber = seasonNumber,
                 episodeNumber = number,
                 title = ep.title?.let(DisplayNames::clean)?.takeIf { it.isNotBlank() } ?: "Aflevering $number",
-                streamUrl = XtreamUrls.stream(config.host, "series", config.username, config.password, "$rawId.$ext"),
+                streamUrl = StreamAddress.xtream("series", "$rawId.$ext"),
                 coverUrl = ep.info?.movieImage?.takeIf { it.isNotBlank() },
                 plot = ep.info?.plot?.takeIf { it.isNotBlank() },
                 durationSecs = ep.info?.durationSecs ?: 0L,

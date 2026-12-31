@@ -1,6 +1,7 @@
 package nl.vanvrouwerff.iptv.data.settings
 
 import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -12,30 +13,71 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
-class SettingsStore(private val context: Context) {
+class SettingsStore(private val context: Context, private val secrets: SecretBox = KeystoreBox()) {
 
     /** Every preference write re-emits the whole store; only pass on values that changed. */
     private fun <T> pref(read: (Preferences) -> T): Flow<T> =
         context.dataStore.data.map { read(it) }.distinctUntilChanged()
 
-    val sourceConfig: Flow<SourceConfig?> = pref { prefs ->
-        when (prefs[TYPE]) {
-            TYPE_M3U -> prefs[M3U_URL]?.takeIf { it.isNotBlank() }?.let(SourceConfig::M3u)
-            TYPE_XTREAM -> {
-                val host = prefs[XT_HOST]?.trim().orEmpty()
-                val user = prefs[XT_USER].orEmpty()
-                val pass = prefs[XT_PASS].orEmpty()
-                if (host.isNotBlank() && user.isNotBlank()) {
-                    SourceConfig.Xtream(host, user, pass)
-                } else null
+    val sourceState: Flow<SourceState> = pref(::storedSource)
+        .map { it?.read(secrets) ?: SourceState.None }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+
+    /** Null without a source, and also when its login can't be read (see [sourceState]). */
+    val sourceConfig: Flow<SourceConfig?> = sourceState.map { (it as? SourceState.Ready)?.config }
+
+    private fun storedSource(prefs: Preferences): StoredSource? = when (prefs[TYPE]) {
+        TYPE_M3U -> StoredSource(isM3u = true, plain = prefs[M3U_URL], sealed = prefs[M3U_URL_SEALED])
+        TYPE_XTREAM -> StoredSource(
+            isM3u = false,
+            host = prefs[XT_HOST]?.trim().orEmpty(),
+            username = prefs[XT_USER].orEmpty(),
+            plain = prefs[XT_PASS],
+            sealed = prefs[XT_PASS_SEALED],
+        )
+        else -> null
+    }
+
+    /** Seals a login that an earlier version stored readable. It stays as it was if that fails. */
+    suspend fun sealSecrets() {
+        val before = context.dataStore.data.first()
+        if (before[M3U_URL] == null && before[XT_PASS] == null) return
+        withContext(Dispatchers.IO) {
+            context.dataStore.edit { prefs ->
+                prefs[M3U_URL]?.let { prefs.putSecret(M3U_URL, M3U_URL_SEALED, it) }
+                prefs[XT_PASS]?.let { prefs.putSecret(XT_PASS, XT_PASS_SEALED, it) }
             }
-            else -> null
         }
+    }
+
+    /** Without a working keystore the secret is kept readable: the app must go on working. */
+    private fun MutablePreferences.putSecret(
+        plainKey: Preferences.Key<String>,
+        sealedKey: Preferences.Key<String>,
+        secret: String,
+    ) {
+        val sealed = secrets.seal(secret)
+        if (sealed != null) {
+            this[sealedKey] = sealed
+            remove(plainKey)
+        } else {
+            this[plainKey] = secret
+            remove(sealedKey)
+        }
+    }
+
+    /** True once no stored stream address holds a login any more. */
+    val addressesHidden: Flow<Boolean> = pref { it[ADDRESSES_HIDDEN] ?: false }
+
+    suspend fun markAddressesHidden() {
+        context.dataStore.edit { prefs -> prefs[ADDRESSES_HIDDEN] = true }
     }
 
     val playlistEtag: Flow<String?> = pref { it[PLAYLIST_ETAG] }
@@ -300,22 +342,22 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun saveM3u(url: String) {
+    suspend fun saveM3u(url: String) = withContext<Unit>(Dispatchers.IO) {
         context.dataStore.edit { prefs ->
             prefs[TYPE] = TYPE_M3U
-            prefs[M3U_URL] = url.trim()
-            prefs.remove(XT_HOST); prefs.remove(XT_USER); prefs.remove(XT_PASS)
+            prefs.putSecret(M3U_URL, M3U_URL_SEALED, url.trim())
+            prefs.remove(XT_HOST); prefs.remove(XT_USER); prefs.remove(XT_PASS); prefs.remove(XT_PASS_SEALED)
             prefs.remove(PLAYLIST_ETAG); prefs.remove(PLAYLIST_LAST_MODIFIED)
         }
     }
 
-    suspend fun saveXtream(host: String, username: String, password: String) {
+    suspend fun saveXtream(host: String, username: String, password: String) = withContext<Unit>(Dispatchers.IO) {
         context.dataStore.edit { prefs ->
             prefs[TYPE] = TYPE_XTREAM
             prefs[XT_HOST] = host.trim().trimEnd('/')
             prefs[XT_USER] = username.trim()
-            prefs[XT_PASS] = password
-            prefs.remove(M3U_URL)
+            prefs.putSecret(XT_PASS, XT_PASS_SEALED, password)
+            prefs.remove(M3U_URL); prefs.remove(M3U_URL_SEALED)
             prefs.remove(PLAYLIST_ETAG); prefs.remove(PLAYLIST_LAST_MODIFIED)
         }
     }
@@ -334,6 +376,9 @@ class SettingsStore(private val context: Context) {
         val XT_HOST = stringPreferencesKey("xt_host")
         val XT_USER = stringPreferencesKey("xt_user")
         val XT_PASS = stringPreferencesKey("xt_pass")
+        val XT_PASS_SEALED = stringPreferencesKey("xt_pass_sealed")
+        val M3U_URL_SEALED = stringPreferencesKey("m3u_url_sealed")
+        val ADDRESSES_HIDDEN = booleanPreferencesKey("addresses_hidden")
         val PLAYLIST_ETAG = stringPreferencesKey("playlist_etag")
         val PLAYLIST_LAST_MODIFIED = stringPreferencesKey("playlist_last_modified")
         val LAST_REFRESH_AT = longPreferencesKey("last_refresh_at")

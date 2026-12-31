@@ -81,7 +81,7 @@ object SourceTester {
     }
 
     private fun testM3u(source: SourceConfig.M3u): SourceTestResult {
-        HttpClient.okHttp.newCall(Request.Builder().url(source.url).build()).execute().use { response ->
+        HttpClient.okHttp.newCall(Request.Builder().url(source.url).cacheControl(HttpClient.NO_STORE).build()).execute().use { response ->
             if (response.code == 401 || response.code == 403) {
                 return SourceTestResult.Failed(SourceTestResult.Reason.BadLogin)
             }

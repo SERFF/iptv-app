@@ -18,6 +18,7 @@ import nl.vanvrouwerff.iptv.data.db.toEntity
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.settings.SettingsStore
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
+import nl.vanvrouwerff.iptv.data.settings.StreamAddress
 import nl.vanvrouwerff.iptv.data.settings.fingerprint
 import nl.vanvrouwerff.iptv.data.xtream.CategoryFilter
 
@@ -156,7 +157,9 @@ class PlaylistRefreshUseCase(
         }
 
         val t0 = SystemClock.elapsedRealtime()
-        val channels = snapshot.channels.mapIndexed { i, c -> c.toEntity(i) }
+        val channels = snapshot.channels.mapIndexed { i, c ->
+            c.copy(streamUrl = c.streamUrl?.let { StreamAddress.hide(it, source) }).toEntity(i)
+        }
         val categories = snapshot.channels
             .mapNotNull { c -> c.groupTitle?.let { it to c.type.name } }
             .distinct()

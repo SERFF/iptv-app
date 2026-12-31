@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import nl.vanvrouwerff.iptv.data.epg.XmltvParser
 import nl.vanvrouwerff.iptv.data.m3u.M3uParser
+import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.remote.HttpStatusException
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -25,6 +26,7 @@ class M3uPlaylistRepository(
             onProgress(ImportProgress(ImportProgress.Stage.Downloading, 0))
             val request = Request.Builder()
                 .url(url)
+                .cacheControl(HttpClient.NO_STORE)
                 .apply {
                     if (etag != null) header("If-None-Match", etag)
                     if (lastModified != null) header("If-Modified-Since", lastModified)
@@ -62,7 +64,7 @@ class M3uPlaylistRepository(
 
     override suspend fun fetchProgrammes(epgKeys: Set<String>): XmltvParser.Result? =
         withContext(Dispatchers.IO) {
-            val header = httpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            val header = httpClient.newCall(Request.Builder().url(url).cacheControl(HttpClient.NO_STORE).build()).execute().use { response ->
                 if (!response.isSuccessful) throw HttpStatusException(response.code)
                 response.body?.charStream()?.buffered()?.readLine().orEmpty()
             }
@@ -70,7 +72,7 @@ class M3uPlaylistRepository(
         }
 
     private fun downloadGuide(guideUrl: String, keys: Set<String>): XmltvParser.Result =
-        httpClient.newCall(Request.Builder().url(guideUrl).build()).execute().use { response ->
+        httpClient.newCall(Request.Builder().url(guideUrl).cacheControl(HttpClient.NO_STORE).build()).execute().use { response ->
             if (!response.isSuccessful) throw HttpStatusException(response.code)
             val body = response.body ?: error("Lege gids")
             body.byteStream().unzipped().use { stream -> XmltvParser.parse(stream) { it in keys } }

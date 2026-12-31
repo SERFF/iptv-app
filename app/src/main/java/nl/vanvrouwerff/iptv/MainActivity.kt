@@ -42,7 +42,7 @@ import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.ContentType
 import nl.vanvrouwerff.iptv.data.catchup.Catchup
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
-import nl.vanvrouwerff.iptv.data.xtream.XtreamUrls
+import nl.vanvrouwerff.iptv.data.settings.SourceState
 import nl.vanvrouwerff.iptv.player.PlayerActivity
 import nl.vanvrouwerff.iptv.ui.categories.CategoriesScreen
 import nl.vanvrouwerff.iptv.ui.guide.GuideScreen
@@ -182,7 +182,7 @@ class MainActivity : ComponentActivity() {
                     putExtra(PlayerActivity.EXTRA_ADHOC_TYPE, ContentType.MOVIE.name)
                 } else if (channel.id.startsWith(EPISODE_PREFIX)) {
                     // Ad-hoc path — episode isn't in channels table.
-                    val url = currentUrl(channel.streamUrl ?: return@apply)
+                    val url = channel.streamUrl ?: return@apply
                     putExtra(PlayerActivity.EXTRA_ADHOC_IDS, arrayOf(channel.id))
                     putExtra(PlayerActivity.EXTRA_ADHOC_URLS, arrayOf(url))
                     putExtra(PlayerActivity.EXTRA_ADHOC_NAMES, arrayOf(channel.name))
@@ -216,12 +216,6 @@ class MainActivity : ComponentActivity() {
         val episode = episodes.firstOrNull { it.id == channel.id } ?: return false
         openPlayerForEpisode(episode, episodes, SeriesRef(watched.seriesChannelId, watched.seriesName, watched.coverUrl), resumeMs)
         return true
-    }
-
-    /** A remembered episode keeps the address of the day it was watched; use today's login. */
-    private suspend fun currentUrl(stored: String): String {
-        val source = IptvApp.get().settings.sourceConfig.first() as? SourceConfig.Xtream ?: return stored
-        return XtreamUrls.rebase(stored, source.host, source.username, source.password)
     }
 
     private companion object {
@@ -268,13 +262,11 @@ private fun AppRoot(
     onExit: () -> Unit,
 ) {
     val app = IptvApp.get()
-    // Sentinel wrapper for "first emit hasn't arrived yet" vs "emit arrived but null".
-    // Without this the very first frame routes to Welcome even for users with a valid
-    // source, producing a visible flash. `null` on the outer Optional = unresolved.
-    val sourceSlot by app.settings.sourceConfig
-        .collectAsState(initial = UNRESOLVED_SOURCE)
-    val resolved = sourceSlot !== UNRESOLVED_SOURCE
-    val source = if (resolved) sourceSlot as SourceConfig? else null
+    // null = nothing read yet. Without that distinction the very first frame would show
+    // Welcome even to users with a valid source, producing a visible flash.
+    val sourceState by app.settings.sourceState.collectAsState(initial = null)
+    val resolved = sourceState != null
+    val source = (sourceState as? SourceState.Ready)?.config
 
     // Keep a short minimum so the splash doesn't flash-and-vanish on warm starts where
     // DataStore resolves in <100ms, but don't steal visible time from the user every
@@ -347,6 +339,7 @@ private fun AppRoot(
             ProvideWatchedIds {
                 AppRouteHost(
                     route = route,
+                    loginLost = sourceState is SourceState.Locked,
                     forward = forward,
                     onExit = onExit,
                     onNavigate = { next ->
@@ -378,14 +371,12 @@ private fun AppRoot(
     }
 }
 
-/** Sentinel distinguishing "no source configured" from "DataStore hasn't emitted yet". */
-private val UNRESOLVED_SOURCE = Any()
-
 private const val MIN_SPLASH_DURATION_MS: Long = 180L
 
 @Composable
 private fun AppRouteHost(
     route: Route,
+    loginLost: Boolean,
     forward: Boolean,
     onExit: () -> Unit,
     onNavigate: (Route) -> Unit,
@@ -400,7 +391,7 @@ private fun AppRouteHost(
     if (route == Route.Welcome || route == Route.ProfilePicker) ArtBackdrop() else AmbientBackdrop()
     key(route) { EnterTransition(modifier = Modifier.fillMaxSize(), offsetX = if (forward) 28.dp else (-28).dp) {
         when (route) {
-            Route.Welcome -> WelcomeScreen(onConfigure = { onNavigate(Route.Settings) })
+            Route.Welcome -> WelcomeScreen(loginLost = loginLost, onConfigure = { onNavigate(Route.Settings) })
             Route.Settings -> SettingsScreen(
                 onSaved = { onNavigate(Route.Channels) },
                 onBack = onBack,

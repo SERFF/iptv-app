@@ -158,6 +158,39 @@ interface ChannelDao {
         return diff
     }
 
+    @Query("SELECT id, streamUrl AS url FROM channels WHERE streamUrl LIKE 'http%' AND id > :after ORDER BY id LIMIT :limit")
+    suspend fun wholeAddresses(after: String, limit: Int): List<StoredAddress>
+
+    @Query("UPDATE channels SET streamUrl = :url WHERE id = :id")
+    suspend fun setAddress(id: String, url: String)
+
+    @Query("SELECT DISTINCT episodeId AS id, streamUrl AS url FROM watched_episodes WHERE streamUrl LIKE 'http%'")
+    suspend fun wholeEpisodeAddresses(): List<StoredAddress>
+
+    @Query("UPDATE watched_episodes SET streamUrl = :hidden WHERE episodeId = :id AND streamUrl = :whole")
+    suspend fun setEpisodeAddress(id: String, whole: String, hidden: String)
+
+    /** Puts every stored address through [hide]; returns how many that changed. */
+    @Transaction
+    suspend fun hideLogins(hide: (String) -> String): Int {
+        var changed = 0
+        var after = ""
+        while (true) {
+            val page = wholeAddresses(after, PAGE)
+            if (page.isEmpty()) break
+            page.forEach { row ->
+                val hidden = hide(row.url)
+                if (hidden != row.url) { setAddress(row.id, hidden); changed++ }
+            }
+            after = page.last().id
+        }
+        wholeEpisodeAddresses().forEach { row ->
+            val hidden = hide(row.url)
+            if (hidden != row.url) { setEpisodeAddress(row.id, row.url, hidden); changed++ }
+        }
+        return changed
+    }
+
     /** Favourite ids in the user's chosen order. */
     @Query("SELECT channelId FROM favorites WHERE profileId = :profileId ORDER BY position ASC, addedAt ASC")
     fun observeFavoriteIds(profileId: String): Flow<List<String>>
@@ -463,6 +496,8 @@ interface ChannelDao {
 
 /** Rows per page or per list of ids; SQLite on Android 10 takes at most 999 parameters. */
 private const val PAGE = 900
+
+data class StoredAddress(val id: String, val url: String)
 
 data class StoredChannelRow(
     val rowId: Long,

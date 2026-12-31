@@ -18,7 +18,7 @@ import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.xtream.CategoryFilter
 import nl.vanvrouwerff.iptv.data.xtream.XtreamApi
 import nl.vanvrouwerff.iptv.data.xtream.XtreamFields
-import nl.vanvrouwerff.iptv.data.xtream.XtreamUrls
+import nl.vanvrouwerff.iptv.data.settings.StreamAddress
 import nl.vanvrouwerff.iptv.data.xtream.XtreamCategory
 import nl.vanvrouwerff.iptv.data.xtream.XtreamLiveStream
 import nl.vanvrouwerff.iptv.data.xtream.XtreamSeries
@@ -151,7 +151,7 @@ class XtreamPlaylistRepository(
                 name = s.name,
                 logoUrl = s.streamIcon?.takeIf { it.isNotBlank() },
                 groupTitle = groupTitle,
-                streamUrl = XtreamUrls.stream(host, "live", username, password, "$streamId.ts"),
+                streamUrl = StreamAddress.xtream("live", "$streamId.ts"),
                 epgChannelId = s.epgChannelId?.takeIf { it.isNotBlank() },
                 type = ContentType.TV,
                 archiveDays = if (s.tvArchive?.asScalarString() == "1") {
@@ -179,7 +179,7 @@ class XtreamPlaylistRepository(
                 name = s.name,
                 logoUrl = s.streamIcon?.takeIf { it.isNotBlank() },
                 groupTitle = groupTitle,
-                streamUrl = XtreamUrls.stream(host, "movie", username, password, "$streamId.$ext"),
+                streamUrl = StreamAddress.xtream("movie", "$streamId.$ext"),
                 epgChannelId = null,
                 type = ContentType.MOVIE,
                 rating = XtreamFields.rating(s.rating, s.rating5),

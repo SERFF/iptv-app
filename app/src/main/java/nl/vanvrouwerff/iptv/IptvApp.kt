@@ -34,6 +34,7 @@ import nl.vanvrouwerff.iptv.data.repo.PlaylistRefreshUseCase
 import nl.vanvrouwerff.iptv.data.series.NextUp
 import nl.vanvrouwerff.iptv.data.series.SeriesRepository
 import nl.vanvrouwerff.iptv.data.series.WatchedMarks
+import nl.vanvrouwerff.iptv.data.settings.LoginProtection
 import nl.vanvrouwerff.iptv.data.settings.SettingsStore
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbHeroPreloader
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbMovieDetailsRepository
@@ -147,6 +148,7 @@ class IptvApp : Application(), ImageLoaderFactory {
                     PlaylistRefreshScheduler.apply(this@IptvApp, enabled, hour)
                 }
         }
+        appScope.launch { LoginProtection(settings, database).run() }
         EpgRefreshWorker.schedule(this)
         reminders.start()
     }
