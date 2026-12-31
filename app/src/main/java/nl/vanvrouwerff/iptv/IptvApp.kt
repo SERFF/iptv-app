@@ -29,6 +29,7 @@ import nl.vanvrouwerff.iptv.data.repo.PlaylistRefreshScheduler
 import nl.vanvrouwerff.iptv.data.repo.PlaylistRefreshUseCase
 import nl.vanvrouwerff.iptv.data.series.NextUp
 import nl.vanvrouwerff.iptv.data.series.SeriesRepository
+import nl.vanvrouwerff.iptv.data.series.WatchedMarks
 import nl.vanvrouwerff.iptv.data.settings.SettingsStore
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbHeroPreloader
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbMovieDetailsRepository
@@ -63,6 +64,7 @@ class IptvApp : Application(), ImageLoaderFactory {
     }
     val seriesRepository: SeriesRepository by lazy { SeriesRepository(database.channelDao()) }
     val nextUp: NextUp by lazy { NextUp(database.channelDao(), settings, seriesRepository) }
+    val watchedMarks: WatchedMarks by lazy { WatchedMarks(database.channelDao(), nextUp) }
     val reminders: Reminders by lazy { Reminders(database.channelDao(), appScope, viewer) }
     val tmdbPopular: TmdbPopularRepository by lazy {
         TmdbPopularRepository(database.channelDao())

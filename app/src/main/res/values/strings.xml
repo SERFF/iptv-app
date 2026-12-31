@@ -192,6 +192,8 @@
     <string name="context_mark_unwatched">Markeren als niet gezien</string>
     <string name="context_remove_continue">Verwijderen uit Verder kijken</string>
     <string name="context_mark_watched">Markeren als gezien</string>
+    <string name="context_mark_season_watched">Heel seizoen als gezien</string>
+    <string name="context_mark_season_unwatched">Heel seizoen als niet gezien</string>
     <string name="context_close">Sluiten</string>
     <string name="hero_sound_on">Geluid aan</string>
     <string name="hero_sound_off">Geluid uit</string>

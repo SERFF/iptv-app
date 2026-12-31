@@ -83,6 +83,9 @@ data class SeriesDetailState(
      * how far they are into each season.
      */
     val watchedCountBySeason: Map<Int, Int> = emptyMap(),
+    /** Episodes with any progress at all, and those seen to the end. */
+    val startedIds: Set<String> = emptySet(),
+    val watchedIds: Set<String> = emptySet(),
     /** What the primary button plays: the episode in progress, or the next one to watch. */
     val nextUp: NextUp? = null,
 ) {
@@ -201,20 +204,17 @@ class SeriesDetailViewModel : ViewModel() {
                 combine(chunks) { parts -> parts.flatMap { it } }
             }
             .map { rows ->
-                val counts = mutableMapOf<Int, Int>()
-                rows.forEach { row ->
-                    if (row.durationMs <= 0L) return@forEach
-                    val fraction = row.positionMs.toFloat() / row.durationMs
-                    if (fraction < WATCHED_FRACTION) return@forEach
-                    val season = idToSeason[row.channelId] ?: return@forEach
-                    counts[season] = (counts[season] ?: 0) + 1
-                }
-                counts.toMap() to computeNextUp(seasons, rows)
+                val watched = rows
+                    .filter { it.durationMs > 0L && it.positionMs.toFloat() / it.durationMs >= WATCHED_FRACTION }
+                    .mapTo(HashSet()) { it.channelId }
+                Triple(rows.mapTo(HashSet()) { it.channelId }, watched, computeNextUp(seasons, rows))
             }
-            .onEach { (counts, nextUp) ->
+            .onEach { (started, watched, nextUp) ->
                 _state.update { st ->
                     st.copy(
-                        watchedCountBySeason = counts,
+                        startedIds = started,
+                        watchedIds = watched,
+                        watchedCountBySeason = watched.mapNotNull(idToSeason::get).groupingBy { it }.eachCount(),
                         nextUp = nextUp,
                         // Open on the season the user is in, until they pick one themselves.
                         selectedSeasonNumber = if (!userPickedSeason && nextUp != null) {
@@ -240,6 +240,17 @@ class SeriesDetailViewModel : ViewModel() {
         val profileId = activeProfileIdFlow.value
         viewModelScope.launch {
             if (isFav) dao.removeFavorite(profileId, id) else dao.addFavorite(profileId, id)
+        }
+    }
+
+    fun markWatched(episodes: List<Episode>, watched: Boolean) {
+        val profileId = activeProfileIdFlow.value
+        // App scope: finding the next episode may need the network, and must survive leaving.
+        app.appScope.launch {
+            runCatching {
+                if (watched) app.watchedMarks.markWatched(profileId, episodes)
+                else app.watchedMarks.markUnwatched(profileId, episodes)
+            }
         }
     }
 

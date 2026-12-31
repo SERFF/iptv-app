@@ -54,6 +54,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.tv.material3.Icon
 import androidx.compose.runtime.Composable
+import nl.vanvrouwerff.iptv.ui.components.ContextMenu
+import nl.vanvrouwerff.iptv.ui.components.ContextMenuItem
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -2681,41 +2683,7 @@ private fun CardContextMenu(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            // Reaches up over the top bar as well, which sits outside this box.
-            .drawBehind {
-                val above = 160.dp.toPx()
-                drawRect(
-                    IptvPalette.BackgroundDeep.copy(alpha = 0.72f),
-                    topLeft = androidx.compose.ui.geometry.Offset(0f, -above),
-                    size = androidx.compose.ui.geometry.Size(size.width, size.height + above),
-                )
-            },
-    )
-    EnterTransition(modifier = modifier, offsetY = 24.dp) { Column(
-        modifier = Modifier
-            .focusProperties { exit = { FocusRequester.Cancel } }
-            .focusGroup()
-            .width(420.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(IptvPalette.SurfaceLift)
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = channel.name,
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.Bold,
-                color = IptvPalette.TextPrimary,
-            ),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(4.dp))
+    ContextMenu(title = channel.name, modifier = modifier) { firstFocus ->
         val isTv = channel.type == ContentType.TV
         val watched = channel.id in LocalWatchedIds.current
         ContextMenuItem(
@@ -2748,37 +2716,6 @@ private fun CardContextMenu(
             }
         }
         ContextMenuItem(stringResource(R.string.context_close), Icons.Filled.Close, onDismiss)
-    } }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun ContextMenuItem(label: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceElevated,
-            contentColor = IptvPalette.TextPrimary,
-            focusedContainerColor = FocusStyle.Fill,
-            focusedContentColor = IptvPalette.TextPrimary,
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        modifier = modifier
-            .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused }
-            .tvFocus(focused, shape),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(14.dp))
-            Text(text = label, style = MaterialTheme.typography.bodyMedium)
-        }
     }
 }
 

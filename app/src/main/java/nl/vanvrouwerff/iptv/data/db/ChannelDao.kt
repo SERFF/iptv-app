@@ -248,6 +248,15 @@ interface ChannelDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveProgress(progress: WatchProgressEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveAllProgress(progress: List<WatchProgressEntity>)
+
+    @Query("SELECT * FROM watch_progress WHERE profileId = :profileId AND channelId IN (:ids)")
+    suspend fun progressForIds(profileId: String, ids: List<String>): List<WatchProgressEntity>
+
+    @Query("DELETE FROM watch_progress WHERE profileId = :profileId AND channelId IN (:ids)")
+    suspend fun clearProgressFor(profileId: String, ids: List<String>)
+
     @Query("DELETE FROM watch_progress WHERE profileId = :profileId AND channelId = :id")
     suspend fun clearProgress(profileId: String, id: String)
 

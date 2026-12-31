@@ -56,7 +56,12 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import nl.vanvrouwerff.iptv.R
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VisibilityOff
+import nl.vanvrouwerff.iptv.ui.components.ContextMenu
+import nl.vanvrouwerff.iptv.ui.components.ContextMenuItem
 import nl.vanvrouwerff.iptv.ui.components.AppButton
 import nl.vanvrouwerff.iptv.ui.components.ButtonTone
 import androidx.compose.ui.platform.LocalContext
@@ -90,6 +95,7 @@ fun SeriesDetailScreen(
         onSelectSeason = vm::selectSeason,
         onToggleFavorite = vm::toggleFavorite,
         onRetry = vm::retry,
+        onMark = vm::markWatched,
         onPlayEpisode = { ep, _, resumeMs ->
             val seriesChannelId = state.seriesChannelId ?: return@DetailBody
             onPlayEpisode(
@@ -109,8 +115,17 @@ private fun DetailBody(
     onSelectSeason: (Int) -> Unit,
     onToggleFavorite: () -> Unit,
     onRetry: () -> Unit,
+    onMark: (episodes: List<Episode>, watched: Boolean) -> Unit,
     onPlayEpisode: (Episode, SeriesSeason, Long) -> Unit,
 ) {
+    // Stays set after the menu closes: its row takes the focus back.
+    var menuTarget by remember { mutableStateOf<MarkTarget?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    val menuReturn = remember { FocusRequester() }
+    val openMenu: (MarkTarget) -> Unit = {
+        menuTarget = it
+        menuOpen = true
+    }
     // The play button exists from the first frame (as a placeholder while episodes load),
     // so focus lands on it once and never has to jump when the data arrives.
     val playFocus = remember { FocusRequester() }
@@ -126,6 +141,7 @@ private fun DetailBody(
         state.genre,
     ).joinToString("  \u00B7  ")
 
+    Box(modifier = Modifier.fillMaxSize()) {
     DetailScaffold(
         backdropUrl = state.cover,
         eyebrow = null,
@@ -175,8 +191,72 @@ private fun DetailBody(
                 state = state,
                 onSelectSeason = onSelectSeason,
                 onPlayEpisode = onPlayEpisode,
+                menuTarget = menuTarget,
+                menuReturn = menuReturn,
+                onOpenMenu = openMenu,
             )
         }
+    }
+    val target = menuTarget
+    if (menuOpen && target != null) {
+        val close: () -> Unit = {
+            menuOpen = false
+            runCatching { menuReturn.requestFocus() }
+        }
+        BackHandler(enabled = true, onBack = close)
+        MarkMenu(
+            target = target,
+            state = state,
+            onMark = { episodes, watched ->
+                onMark(episodes, watched)
+                close()
+            },
+            onDismiss = close,
+            modifier = Modifier.align(Alignment.Center),
+        )
+    }
+    }
+}
+
+/** What was long-pressed: an episode, or a season chip when [episode] is null. */
+private data class MarkTarget(val season: SeriesSeason, val episode: Episode?)
+
+@Composable
+private fun MarkMenu(
+    target: MarkTarget,
+    state: SeriesDetailState,
+    onMark: (episodes: List<Episode>, watched: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val season = target.season
+    val episode = target.episode
+    ContextMenu(
+        title = if (episode == null) season.label
+        else stringResource(R.string.series_episode_prefix, episode.episodeNumber) + "  " + episode.title,
+        modifier = modifier,
+    ) { firstFocus ->
+        val choices = buildList {
+            if (episode != null) {
+                if (episode.id !in state.watchedIds) add(Triple(R.string.context_mark_watched, listOf(episode), true))
+                if (episode.id in state.startedIds) add(Triple(R.string.context_mark_unwatched, listOf(episode), false))
+            }
+            if (season.episodes.any { it.id !in state.watchedIds }) {
+                add(Triple(R.string.context_mark_season_watched, season.episodes, true))
+            }
+            if (season.episodes.any { it.id in state.startedIds }) {
+                add(Triple(R.string.context_mark_season_unwatched, season.episodes, false))
+            }
+        }
+        choices.forEachIndexed { i, (label, episodes, watched) ->
+            ContextMenuItem(
+                label = stringResource(label),
+                icon = if (watched) Icons.Filled.Check else Icons.Filled.VisibilityOff,
+                onClick = { onMark(episodes, watched) },
+                modifier = if (i == 0) Modifier.focusRequester(firstFocus) else Modifier,
+            )
+        }
+        ContextMenuItem(stringResource(R.string.context_close), Icons.Filled.Close, onDismiss)
     }
 }
 
@@ -186,6 +266,9 @@ private fun EpisodesBlock(
     state: SeriesDetailState,
     onSelectSeason: (Int) -> Unit,
     onPlayEpisode: (Episode, SeriesSeason, Long) -> Unit,
+    menuTarget: MarkTarget?,
+    menuReturn: FocusRequester,
+    onOpenMenu: (MarkTarget) -> Unit,
 ) {
     when {
         state.loading -> {
@@ -210,6 +293,9 @@ private fun EpisodesBlock(
         selected = state.selectedSeasonNumber,
         watchedCountBySeason = state.watchedCountBySeason,
         onSelect = onSelectSeason,
+        menuReturnSeason = menuTarget?.takeIf { it.episode == null }?.season?.number,
+        menuReturn = menuReturn,
+        onLongPress = { onOpenMenu(MarkTarget(it, episode = null)) },
     )
     val season = state.selectedSeason
     val episodes = season?.episodes.orEmpty()
@@ -242,7 +328,8 @@ private fun EpisodesBlock(
         ?.let { n -> episodes.indexOfFirst { it.id == n.episode.id } }
         ?: -1
     LaunchedEffect(activeSeason.number, nextUpIndex) {
-        if (nextUpIndex >= 0) runCatching { episodeListState.scrollToItem(nextUpIndex) }
+        // Not after marking by hand: the viewer is somewhere in the list, and focus would get lost.
+        if (nextUpIndex >= 0 && menuTarget == null) runCatching { episodeListState.scrollToItem(nextUpIndex) }
     }
     // Fixed-height inner list: nested inside the page's lazy column, and tall enough to
     // show several episodes at once on a 540dp screen.
@@ -256,6 +343,8 @@ private fun EpisodesBlock(
             EpisodeRow(
                 episode = ep,
                 onClick = { resumeMs -> onPlayEpisode(ep, activeSeason, resumeMs) },
+                onLongClick = { onOpenMenu(MarkTarget(activeSeason, ep)) },
+                modifier = if (ep.id == menuTarget?.episode?.id) Modifier.focusRequester(menuReturn) else Modifier,
             )
         }
     }
@@ -270,6 +359,9 @@ private fun SeasonRow(
     selected: Int?,
     watchedCountBySeason: Map<Int, Int>,
     onSelect: (Int) -> Unit,
+    menuReturnSeason: Int?,
+    menuReturn: FocusRequester,
+    onLongPress: (SeriesSeason) -> Unit,
 ) {
     if (seasons.isEmpty()) return
     val selectedFocus = remember { FocusRequester() }
@@ -299,7 +391,10 @@ private fun SeasonRow(
                     else -> null
                 },
                 onClick = { onSelect(season.number) },
-                modifier = if (season.number == selected) Modifier.focusRequester(selectedFocus) else Modifier,
+                onLongClick = { onLongPress(season) },
+                modifier = Modifier
+                    .then(if (season.number == selected) Modifier.focusRequester(selectedFocus) else Modifier)
+                    .then(if (season.number == menuReturnSeason) Modifier.focusRequester(menuReturn) else Modifier),
             )
         }
     }
@@ -312,12 +407,14 @@ private fun SeasonChip(
     selected: Boolean,
     trailing: String?,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(999.dp)
     Surface(
         onClick = onClick,
+        onLongClick = onLongClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) IptvPalette.AccentStrong else Color.Transparent,
@@ -356,7 +453,12 @@ private fun SeasonChip(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun EpisodeRow(episode: Episode, onClick: (resumeMs: Long) -> Unit) {
+private fun EpisodeRow(
+    episode: Episode,
+    onClick: (resumeMs: Long) -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     // Read per-episode progress from Room so we can show a resume hint + progress bar.
     // Scoped to the active profile — progress doesn't leak across profile switches.
     val app = nl.vanvrouwerff.iptv.IptvApp.get()
@@ -377,6 +479,7 @@ private fun EpisodeRow(episode: Episode, onClick: (resumeMs: Long) -> Unit) {
         // If the user already finished the episode, resume at 0 instead of bouncing to
         // the credits roll.
         onClick = { onClick(if (hasProgress && !watched) positionMs else 0L) },
+        onLongClick = onLongClick,
         shape = ClickableSurfaceDefaults.shape(episodeShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = IptvPalette.SurfaceLift,
@@ -385,7 +488,7 @@ private fun EpisodeRow(episode: Episode, onClick: (resumeMs: Long) -> Unit) {
             focusedContentColor = IptvPalette.TextPrimary,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { rowFocused = it.isFocused }
             .tvFocus(rowFocused, episodeShape),
