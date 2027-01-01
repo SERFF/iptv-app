@@ -29,6 +29,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.PlayerView
@@ -96,6 +97,8 @@ class PlayerActivity : ComponentActivity() {
     /** Failed since something last played well; not to be offered as the way out again. */
     private val brokenChannels = mutableSetOf<String>()
     private var pictureJob: Job? = null
+    private val stereo = StereoFallback()
+    private var soundJob: Job? = null
     private var stableJob: Job? = null
     private var bannerChannelNumber by mutableStateOf<Int?>(null)
     private var numericInput by mutableStateOf("")
@@ -283,6 +286,7 @@ class PlayerActivity : ComponentActivity() {
                         onRetryStream = {
                             autoRetryCount = 0
                             retryCurrent()
+                            playingChannel?.let(::watchForSound)
                         },
                         onAlternative = {
                             errorOverlay = null
@@ -428,7 +432,8 @@ class PlayerActivity : ComponentActivity() {
 
     private fun initPlayer(initialResumeMs: Long) {
         logAudioCapabilities(this)
-        val p = buildPlayer(this, extractors, livePause.factory(DefaultDataSource.Factory(this, http)))
+        val p = buildPlayer(this, extractors, livePause.factory(DefaultDataSource.Factory(this, http)), stereo.processor)
+        stereo.onNewPlayer()
         p.volume = 1f
         p.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ -> frameRate.onFrame(presentationTimeUs) }
         p.addAnalyticsListener(object : AnalyticsListener {
@@ -439,6 +444,18 @@ class PlayerActivity : ComponentActivity() {
             ) {
                 Log.i(TAG, "Video format ${format.width}x${format.height} @ ${format.frameRate} fps (${format.sampleMimeType})")
                 frameRate.onFormat(format.frameRate)
+            }
+
+            override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, config: AudioSink.AudioTrackConfig) {
+                stereo.onOutputOpened()
+            }
+
+            override fun onAudioTrackReleased(eventTime: AnalyticsListener.EventTime, config: AudioSink.AudioTrackConfig) {
+                stereo.onOutputClosed()
+            }
+
+            override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
+                Log.w(TAG, "sound output: ${audioSinkError.message}")
             }
 
             override fun onDroppedVideoFrames(
@@ -515,6 +532,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                     return
                 }
+                if (isSoundOutputError(code) && retryInStereo()) return
                 val httpStatus = error.httpStatus()
                 val budget = retryBudget(code, httpStatus, live = channel?.type == ContentType.TV)
                 Log.i(TAG, "playback error ${error.errorCodeName} http=$httpStatus attempt=$autoRetryCount/$budget")
@@ -627,6 +645,7 @@ class PlayerActivity : ComponentActivity() {
         settings.applyTo(p, channel)
         applyTsFlags(channel)
         watchForPicture(channel)
+        watchForSound(channel)
         if (resumeMs > 0L) {
             p.setMediaItem(mediaItem(channel, url), resumeMs)
         } else {
@@ -724,6 +743,35 @@ class PlayerActivity : ComponentActivity() {
             player?.stop()
             retryCurrent()
         }
+    }
+
+    /** Without a sound output the player waits forever and reports nothing; try stereo, then say so. */
+    private fun watchForSound(channel: Channel) {
+        soundJob?.cancel()
+        soundJob = lifecycleScope.launch {
+            var waiting = 0
+            while (waiting < NO_SOUND_CHECKS) {
+                delay(NO_PICTURE_STEP_MS)
+                val p = player ?: return@launch
+                val silent = p.playbackState == Player.STATE_BUFFERING &&
+                    waitsForSound(p.audioFormat != null, stereo.hasOutput, p.totalBufferedDuration)
+                waiting = if (silent) waiting + 1 else 0
+                if (waiting == STEREO_CHECKS && retryInStereo()) waiting = 0
+            }
+            if (playingChannel?.id != channel.id) return@launch
+            Log.w(TAG, "no sound output opened for ${stereo.decodedChannels} channels")
+            player?.stop()
+            // Loaded but silent: that is not the provider, so don't say it is.
+            showError(channel, getString(R.string.player_err_audio), "NO_AUDIO_OUTPUT")
+        }
+    }
+
+    private fun retryInStereo(): Boolean {
+        if (!stereo.tryStereo()) return false
+        Log.w(TAG, "no sound output for ${stereo.decodedChannels} channels, retrying in stereo")
+        player?.stop()
+        retryCurrent()
+        return true
     }
 
     private fun loadLiveProgramme(channel: Channel) {
@@ -1399,6 +1447,7 @@ class PlayerActivity : ComponentActivity() {
         autoRetryJob = null
         stableJob?.cancel()
         stableJob = null
+        soundJob?.cancel()
         pictureJob?.cancel()
         recentJob?.cancel()
         pauseLimitJob?.cancel()
@@ -1476,6 +1525,9 @@ class PlayerActivity : ComponentActivity() {
         private const val LIVE_PAUSE_MAX_MS = 30L * 60_000L
         private const val NO_PICTURE_STEP_MS = 1_000L
         private const val NO_PICTURE_CHECKS = 6
+        /** Before the picture check gives up, which would start the item again in vain. */
+        private const val STEREO_CHECKS = 3
+        private const val NO_SOUND_CHECKS = 10
         private const val RECENT_AFTER_MS = 15_000L
         private const val STABLE_PLAYBACK_MS = 10_000L
         /** Remaining-playback threshold that triggers the "Volgende aflevering"-overlay. */

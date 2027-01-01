@@ -8,12 +8,15 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Tracks
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 
@@ -28,7 +31,12 @@ internal const val STUCK_LOADING_MS = 20_000
 
 /** A player set up for IPTV streams. [extractors] holds the flags for broadcast streams, [source] gets the bytes. */
 @OptIn(UnstableApi::class)
-internal fun buildPlayer(context: Context, extractors: DefaultExtractorsFactory, source: DataSource.Factory): ExoPlayer {
+internal fun buildPlayer(
+    context: Context,
+    extractors: DefaultExtractorsFactory,
+    source: DataSource.Factory,
+    sound: AudioProcessor,
+): ExoPlayer {
     // Route audio through the media stream, enable decoder fallback (many IPTV
     // streams carry AC-3/E-AC-3 audio that the primary MediaCodec on the Formuler
     // refuses — the fallback decoder then picks it up instead of silently dropping
@@ -38,7 +46,17 @@ internal fun buildPlayer(context: Context, extractors: DefaultExtractorsFactory,
         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
         .setUsage(C.USAGE_MEDIA)
         .build()
-    val renderersFactory = DefaultRenderersFactory(context)
+    val renderersFactory = object : DefaultRenderersFactory(context) {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioOutputPlaybackParams: Boolean,
+        ): AudioSink = DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+            .setAudioProcessors(arrayOf(sound))
+            .build()
+    }
         .setEnableDecoderFallback(true)
     // Both `setExceedAudioConstraintsIfNecessary` and
     // `setExceedRendererCapabilitiesIfNecessary` live on DefaultTrackSelector.Parameters,
