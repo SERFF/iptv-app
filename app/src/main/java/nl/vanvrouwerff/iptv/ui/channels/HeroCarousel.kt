@@ -317,47 +317,47 @@ private fun HeroBanner(
         modifier = Modifier
             .fillMaxWidth()
             .height(HERO_HEIGHT)
-            .padding(horizontal = 48.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(IptvPalette.SurfaceLift),
+            .padding(horizontal = 48.dp),
     ) {
         val own = heroArt(info?.backdropUrl, channel.logoUrl.takeIf { usePoster })
         HeroPicture(
             art = hoverBackdrop ?: own ?: HeroArt.None.takeIf { channel.logoUrl.isNullOrBlank() },
             owner = channel.id,
+            fadeMs = HERO_FADE_MS,
+            modifier = Modifier.fillMaxSize(),
         )
 
         val trailerShown by remember { androidx.compose.runtime.derivedStateOf { trailerAlpha.value > 0f } }
         if (trailerKey != null && (trailerShown || trailerActive)) {
-            Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = trailerAlpha.value }) {
+            Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = trailerAlpha.value }.clip(RoundedCornerShape(HERO_CORNER))) {
                 HeroTrailerPlayer(
                     youtubeKey = trailerKey!!,
                     modifier = Modifier.fillMaxSize(),
                     muted = trailerMuted,
                     onError = { trailerActive = false },
                 )
+                // The picture has this shade built in; the trailer needs its own.
+                Box(
+                    modifier = Modifier.fillMaxSize().drawWithCache {
+                        val side = Brush.horizontalGradient(
+                            0f to IptvPalette.BackgroundDeep.copy(alpha = 0.95f),
+                            0.55f to IptvPalette.BackgroundDeep.copy(alpha = 0.35f),
+                            1f to Color.Transparent,
+                        )
+                        val top = size.height * 0.75f
+                        val bottom = Brush.verticalGradient(
+                            listOf(Color.Transparent, IptvPalette.BackgroundDeep.copy(alpha = 0.6f)),
+                            startY = top,
+                            endY = size.height,
+                        )
+                        onDrawBehind {
+                            drawRect(side)
+                            drawRect(bottom, topLeft = Offset(0f, top), size = Size(size.width, size.height - top))
+                        }
+                    },
+                )
             }
         }
-
-        Box(
-            modifier = Modifier.fillMaxSize().drawWithCache {
-                val side = Brush.horizontalGradient(
-                    0f to IptvPalette.BackgroundDeep.copy(alpha = 0.95f),
-                    0.55f to IptvPalette.BackgroundDeep.copy(alpha = 0.35f),
-                    1f to Color.Transparent,
-                )
-                val top = size.height * 0.75f
-                val bottom = Brush.verticalGradient(
-                    listOf(Color.Transparent, IptvPalette.BackgroundDeep.copy(alpha = 0.6f)),
-                    startY = top,
-                    endY = size.height,
-                )
-                onDrawBehind {
-                    drawRect(side)
-                    drawRect(bottom, topLeft = Offset(0f, top), size = Size(size.width, size.height - top))
-                }
-            },
-        )
 
         Column(
             modifier = Modifier
@@ -574,82 +574,6 @@ private fun HeroFacts(channel: Channel, year: String?, info: TitleInfo?) {
         )
     }
 }
-
-private data class HeroArt(val url: String, val isPoster: Boolean) {
-    companion object {
-        /** The title has no picture at all. */
-        val None = HeroArt("none", isPoster = false)
-        /** Its picture is not known yet, or doesn't load. */
-        val Plain = HeroArt("plain", isPoster = false)
-    }
-}
-
-private fun heroArt(backdropUrl: String?, posterUrl: String?): HeroArt? =
-    backdropUrl?.let { HeroArt(it, isPoster = false) }
-        ?: posterUrl?.takeIf { it.isNotBlank() }?.let { HeroArt(it, isPoster = true) }
-
-/** A picture on its way in, or the one that is there. */
-private class PictureLayer(val art: HeroArt) {
-    val alpha = Animatable(0f)
-    var ready by mutableStateOf(art == HeroArt.None || art == HeroArt.Plain)
-    var failed by mutableStateOf(false)
-}
-
-/**
- * Lays each new [art] over the previous picture and fades it in once it is loaded; what is below
- * goes away when it is covered. While the art of a new [owner] is unknown the old picture stays
- * for a moment, so there is no dip to an empty banner between two titles.
- */
-@Composable
-private fun HeroPicture(art: HeroArt?, owner: String) {
-    val layers = remember { mutableStateListOf<PictureLayer>() }
-    LaunchedEffect(art, owner) {
-        if (art == null) kotlinx.coroutines.delay(ART_WAIT_MS)
-        val next = art ?: HeroArt.Plain
-        if (layers.lastOrNull()?.art != next) layers.add(PictureLayer(next))
-    }
-    layers.forEach { layer ->
-        key(layer) {
-            LaunchedEffect(layer.ready) {
-                if (!layer.ready) return@LaunchedEffect
-                layer.alpha.animateTo(1f, tween(HERO_FADE_MS))
-                val covered = layers.indexOf(layer)
-                if (covered > 0) layers.removeRange(0, covered)
-            }
-            Box(Modifier.fillMaxSize().fade(layer.alpha.asState())) {
-                when {
-                    layer.art == HeroArt.Plain || layer.failed ->
-                        Box(Modifier.fillMaxSize().background(IptvPalette.SurfaceLift))
-                    layer.art == HeroArt.None ->
-                        Box(
-                            Modifier.fillMaxSize().background(
-                                Brush.verticalGradient(listOf(IptvPalette.AccentDeep, IptvPalette.SurfaceLift)),
-                            ),
-                        )
-                    layer.art.isPoster -> Box(Modifier.fillMaxSize().background(IptvPalette.SurfaceLift)) {
-                        PosterArt(
-                            url = layer.art.url,
-                            posterHeight = HERO_HEIGHT - 56.dp,
-                            padding = PaddingValues(top = 28.dp, end = 48.dp),
-                            onLoaded = { layer.ready = true },
-                            onFailed = { layer.failed = true; layer.ready = true },
-                        )
-                    }
-                    else -> AsyncImage(
-                        model = layer.art.url,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        onSuccess = { layer.ready = true },
-                        onError = { layer.failed = true; layer.ready = true },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-        }
-    }
-}
-
-private const val ART_WAIT_MS = 250L
 
 private const val RESTORE_FALLBACK_MS: Long = 800L
 
