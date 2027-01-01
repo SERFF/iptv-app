@@ -377,13 +377,12 @@ private fun HeroBanner(
                     onPlaying = { trailerPlaying = it },
                     onError = { trailerActive = false },
                 )
-                // The picture has this shade built in; the trailer needs its own.
+                // The picture has a shade built in. A trailer can be white from edge to edge, so its
+                // shade stays dark for as far as the text runs.
                 Box(
                     modifier = Modifier.fillMaxSize().drawWithCache {
                         val side = Brush.horizontalGradient(
-                            0f to IptvPalette.BackgroundDeep.copy(alpha = 0.95f),
-                            0.55f to IptvPalette.BackgroundDeep.copy(alpha = 0.35f),
-                            1f to Color.Transparent,
+                            *TRAILER_SHADE.map { (x, alpha) -> x to IptvPalette.BackgroundDeep.copy(alpha = alpha) }.toTypedArray(),
                         )
                         val top = size.height * 0.75f
                         val bottom = Brush.verticalGradient(
@@ -403,7 +402,7 @@ private fun HeroBanner(
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(0.55f)
+                .fillMaxWidth(HERO_TEXT_WIDTH)
                 .padding(start = 48.dp, top = 28.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.Bottom,
         ) {
@@ -482,6 +481,12 @@ private fun HeroBanner(
         }
     }
 }
+
+/** How dark the trailer is made, from its left edge (0) to its right edge (1). */
+internal val TRAILER_SHADE = listOf(0f to 0.95f, HERO_TEXT_WIDTH to 0.78f, 0.8f to 0.2f, 1f to 0f)
+
+/** The part of the banner the text may take. */
+internal const val HERO_TEXT_WIDTH = 0.55f
 
 private data class HeroText(
     val channel: Channel,
