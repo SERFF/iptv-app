@@ -101,6 +101,9 @@ private const val KEN_BURNS_CYCLE_MS: Int = 12_000
 /** Idle delay before a MOVIE hero swaps its backdrop for a muted YouTube trailer. */
 private const val HERO_TRAILER_DELAY_MS: Long = 2_500L
 
+/** A trailer that still doesn't play by then is given up; the picture stays. */
+private const val HERO_TRAILER_START_MS: Long = 15_000L
+
 /** Leaves the title of the first rail and the top of its cards visible on a 540dp screen. */
 internal val HERO_HEIGHT = 340.dp
 
@@ -275,6 +278,8 @@ private fun HeroBanner(
     // YouTube player errors out.
     var trailerKey by remember(channel.id) { mutableStateOf<String?>(null) }
     var trailerActive by remember(channel.id) { mutableStateOf(false) }
+    // Only once it really plays does the trailer take the place of the picture.
+    var trailerPlaying by remember(channel.id) { mutableStateOf(false) }
     var trailerMuted by remember(channel.id) { mutableStateOf(true) }
     var info by remember(channel.id) { mutableStateOf<TitleInfo?>(null) }
     // Holds the poster back for a moment, or it flashes by before the landscape picture is there.
@@ -295,6 +300,8 @@ private fun HeroBanner(
         trailerKey = key
         kotlinx.coroutines.delay(HERO_TRAILER_DELAY_MS)
         trailerActive = true
+        kotlinx.coroutines.delay(HERO_TRAILER_START_MS)
+        if (!trailerPlaying) trailerActive = false
     }
 
     // Focused rail card repaints the hero background (debounced upstream).
@@ -307,8 +314,9 @@ private fun HeroBanner(
             else -> heroArt(IptvApp.get().titleInfo.of(hover)?.backdropUrl, hover.logoUrl)
         }
     }
+    val trailerOnScreen = trailerActive && trailerPlaying && hoverBackdrop == null
     val trailerAlpha = animateFloatAsState(
-        targetValue = if (trailerActive && trailerKey != null && hoverBackdrop == null) 1f else 0f,
+        targetValue = if (trailerOnScreen) 1f else 0f,
         animationSpec = tween(HERO_FADE_MS),
         label = "hero-trailer-alpha",
     )
@@ -334,6 +342,7 @@ private fun HeroBanner(
                     youtubeKey = trailerKey!!,
                     modifier = Modifier.fillMaxSize(),
                     muted = trailerMuted,
+                    onPlaying = { trailerPlaying = it },
                     onError = { trailerActive = false },
                 )
                 // The picture has this shade built in; the trailer needs its own.
@@ -385,7 +394,7 @@ private fun HeroBanner(
                 HeroTextColumn(text, Modifier.fillMaxWidth().fade(alpha))
             }
             Spacer(Modifier.height(16.dp))
-            val showSound = trailerActive && trailerKey != null && hoverBackdrop == null
+            val showSound = trailerOnScreen
             var focusedButton by remember { mutableStateOf(-1) }
             val lastButton = when {
                 showSound -> 2

@@ -1,5 +1,6 @@
 package nl.vanvrouwerff.iptv.ui.channels
 
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -21,6 +22,8 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTube
  * inside a WebView. Used by the hero carousel: after a short idle window we crossfade from
  * the backdrop to this player.
  *
+ * [onPlaying] tells when there is something to see; until then the player is an empty black box.
+ *
  * Failures (no network, blocked WebView, invalid key) call [onError] so the carousel can
  * fall back to its static backdrop without crashing.
  *
@@ -32,6 +35,7 @@ fun HeroTrailerPlayer(
     youtubeKey: String,
     modifier: Modifier = Modifier,
     muted: Boolean = true,
+    onPlaying: (Boolean) -> Unit = {},
     onError: () -> Unit = {},
 ) {
     var ytPlayer by remember(youtubeKey) { mutableStateOf<YouTubePlayer?>(null) }
@@ -53,6 +57,8 @@ fun HeroTrailerPlayer(
     AndroidView(
         factory = { ctx ->
             val options = IFramePlayerOptions.Builder()
+                // YouTube refuses a player that doesn't say which app it is in.
+                .origin("https://${ctx.packageName}")
                 .controls(0)
                 .rel(0)
                 .ivLoadPolicy(3)
@@ -70,10 +76,15 @@ fun HeroTrailerPlayer(
                         ytPlayer = player
                     }
 
+                    override fun onStateChange(youTubePlayer: YouTubePlayer, state: PlayerConstants.PlayerState) {
+                        trailerVisible(state)?.let(onPlaying)
+                    }
+
                     override fun onError(
                         youTubePlayer: YouTubePlayer,
                         error: PlayerConstants.PlayerError,
                     ) {
+                        Log.i("HeroTrailer", "Trailer does not play: $error")
                         onError()
                     }
                 }, options)
@@ -92,4 +103,11 @@ fun HeroTrailerPlayer(
             playerViewRef = null
         }
     }
+}
+
+/** Whether the trailer has a picture in this state; null when that stays as it was. */
+internal fun trailerVisible(state: PlayerConstants.PlayerState): Boolean? = when (state) {
+    PlayerConstants.PlayerState.PLAYING -> true
+    PlayerConstants.PlayerState.ENDED, PlayerConstants.PlayerState.UNSTARTED -> false
+    else -> null
 }
