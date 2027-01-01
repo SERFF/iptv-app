@@ -516,18 +516,7 @@ class PlayerActivity : ComponentActivity() {
                     return
                 }
                 val httpStatus = error.httpStatus()
-                val isIo = code in
-                    PlaybackException.ERROR_CODE_IO_UNSPECIFIED..
-                    PlaybackException.ERROR_CODE_IO_NO_PERMISSION
-                val live = channel?.type == ContentType.TV
-                val budget = when {
-                    // The server said no; asking again rarely changes that.
-                    httpStatus != null && httpStatus in 400..499 -> 1
-                    isIo -> if (live) MAX_LIVE_RETRY else MAX_VOD_RETRY
-                    // Broadcast streams carry the odd corrupt packet; a fresh start skips past it.
-                    live -> 1
-                    else -> 0
-                }
+                val budget = retryBudget(code, httpStatus, live = channel?.type == ContentType.TV)
                 Log.i(TAG, "playback error ${error.errorCodeName} http=$httpStatus attempt=$autoRetryCount/$budget")
                 if (channel != null && scheduleRetry(channel, budget)) return
                 // Fall through: pop a full-screen overlay rather than a Toast — on TV a
@@ -1482,9 +1471,6 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BACK,
             KeyEvent.KEYCODE_ESCAPE,
         )
-        /** Silent-retry budgets before the error screen shows; pauses double from one second. */
-        private const val MAX_LIVE_RETRY = 4
-        private const val MAX_VOD_RETRY = 2
         private const val AUTO_RETRY_DELAY_MS = 1_000L
         /** How long a paused broadcast is kept; a still picture shouldn't stay on for longer either. */
         private const val LIVE_PAUSE_MAX_MS = 30L * 60_000L

@@ -353,6 +353,7 @@
     <string name="player_reconnecting">Verbinding herstellen…</string>
     <string name="player_ch_unknown">Deze zender bestaat niet</string>
     <string name="player_err_live_ended">De zender is gestopt met uitzenden of je provider verbrak de verbinding.</string>
+    <string name="player_err_stuck">Er komt niets binnen van je provider voor deze titel. Probeer het opnieuw of kies iets anders.</string>
     <string name="player_err_format">De provider stuurt geen bruikbaar beeld voor deze titel.</string>
     <string name="player_err_decoder">Dit apparaat kan het beeldformaat van deze titel niet afspelen.</string>
     <string name="player_err_audio">Het geluid van deze titel kan niet worden afgespeeld. Controleer de audio-instellingen van je tv.</string>

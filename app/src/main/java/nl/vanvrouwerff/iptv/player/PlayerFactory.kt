@@ -23,6 +23,9 @@ private const val TAG = "PlayerActivity"
 private const val BUFFER_FOR_PLAYBACK_MS = 1_000
 private const val BUFFER_AFTER_REBUFFER_MS = 2_000
 
+/** Loading without a single new byte for this long counts as failed. Media3 itself waits ten minutes. */
+internal const val STUCK_LOADING_MS = 20_000
+
 /** A player set up for IPTV streams. [extractors] holds the flags for broadcast streams, [source] gets the bytes. */
 @OptIn(UnstableApi::class)
 internal fun buildPlayer(context: Context, extractors: DefaultExtractorsFactory, source: DataSource.Factory): ExoPlayer {
@@ -46,6 +49,8 @@ internal fun buildPlayer(context: Context, extractors: DefaultExtractorsFactory,
     return ExoPlayer.Builder(context, renderersFactory)
         .setMediaSourceFactory(DefaultMediaSourceFactory(source, extractors))
         .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+        // A provider can keep the connection open and send nothing; that is no error by itself.
+        .setStuckBufferingDetectionTimeoutMs(STUCK_LOADING_MS)
         .setLoadControl(
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
