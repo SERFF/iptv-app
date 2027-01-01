@@ -424,6 +424,7 @@ class PlayerActivity : ComponentActivity() {
             val general = IptvApp.get().settings
             frameRate.enabled = general.frameRateMatching.first()
             source = general.sourceConfig.first()
+            rememberedRefusal()?.let { stereo.startFrom(it.channels) }
             val resume = pendingResumeMs
             pendingResumeMs = 0L
             initPlayer(resume)
@@ -448,6 +449,7 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, config: AudioSink.AudioTrackConfig) {
                 stereo.onOutputOpened()
+                stereo.provenRefusal()?.let(::rememberRefusal)
             }
 
             override fun onAudioTrackReleased(eventTime: AnalyticsListener.EventTime, config: AudioSink.AudioTrackConfig) {
@@ -763,6 +765,20 @@ class PlayerActivity : ComponentActivity() {
             player?.stop()
             // Loaded but silent: that is not the provider, so don't say it is.
             showError(channel, getString(R.string.player_err_audio), "NO_AUDIO_OUTPUT")
+        }
+    }
+
+    private suspend fun rememberedRefusal(): SoundRefusal? {
+        val refusal = SoundRefusal.decode(IptvApp.get().settings.soundRefusal.first()) ?: return null
+        return refusal.takeIf { it.holds(soundOutputId(this) ?: return null, System.currentTimeMillis()) }
+    }
+
+    private fun rememberRefusal(channels: Int) {
+        val output = soundOutputId(this) ?: return
+        Log.i(TAG, "from now on stereo at once for $channels channels")
+        // Outlives this screen: the viewer may leave right after the sound starts.
+        IptvApp.get().appScope.launch {
+            IptvApp.get().settings.setSoundRefusal(SoundRefusal(channels, output, System.currentTimeMillis()).encode())
         }
     }
 

@@ -24,11 +24,21 @@ private const val ENOUGH_LOADED_MS = 3_000L
  * Sound the television decodes itself (Dolby, DTS) does not pass through here.
  */
 @OptIn(UnstableApi::class)
-internal class StereoFallback {
+internal class StereoFallback : StereoDecision() {
     private val mixer = ChannelMixingAudioProcessor().apply {
         for (n in 1..MAX_UNTOUCHED) putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(n, n))
     }
-    val processor: AudioProcessor = CountingProcessor(mixer) { decodedChannels = it }
+    val processor: AudioProcessor = CountingProcessor(mixer, ::onDecoded)
+
+    override fun mixToStereo(channels: Int) {
+        mixer.putChannelMixingMatrix(ChannelMixingMatrix(channels, STEREO, stereoMix(channels)))
+    }
+}
+
+/** Decides when to mix; apart from the mixer itself. */
+internal abstract class StereoDecision {
+    /** From now on sound with this many channels goes to stereo. */
+    protected abstract fun mixToStereo(channels: Int)
 
     /** What really came out of the decoder. The file itself can be wrong, or not say. */
     @Volatile
@@ -38,9 +48,16 @@ internal class StereoFallback {
     /** Sound with this many channels, or more, goes to stereo. */
     private var mixedFrom = Int.MAX_VALUE
 
+    /** Set when mixing began in this session and not yet proven to help. */
+    private var unproven = false
+
     /** Outputs overlap for a moment when one replaces the other, hence a count. */
     private var outputs = 0
     val hasOutput: Boolean get() = outputs > 0
+
+    fun onDecoded(channels: Int) {
+        decodedChannels = channels
+    }
 
     fun onOutputOpened() {
         outputs++
@@ -59,11 +76,29 @@ internal class StereoFallback {
     /** True when starting again in stereo is worth a try: not tried yet, and there is something to mix. */
     fun tryStereo(channels: Int = decodedChannels): Boolean {
         if (hasOutput || channels !in STEREO + 1..MAX_CHANNELS || channels >= mixedFrom) return false
-        mixedFrom = channels
-        for (n in channels..MAX_CHANNELS) {
-            mixer.putChannelMixingMatrix(ChannelMixingMatrix(n, STEREO, stereoMix(n)))
-        }
+        mixFrom(channels)
+        unproven = true
         return true
+    }
+
+    /**
+     * The channel count this television refused while stereo did open, so that the next title can
+     * start in stereo at once. Only the first time; null while there is nothing to remember.
+     */
+    fun provenRefusal(): Int? {
+        if (!unproven || !hasOutput || decodedChannels < mixedFrom) return null
+        unproven = false
+        return mixedFrom
+    }
+
+    /** Start in stereo at once from this many channels; refused here before. */
+    fun startFrom(channels: Int) {
+        if (channels in STEREO + 1..MAX_CHANNELS && channels < mixedFrom) mixFrom(channels)
+    }
+
+    private fun mixFrom(channels: Int) {
+        mixedFrom = channels
+        for (n in channels..MAX_CHANNELS) mixToStereo(n)
     }
 }
 

@@ -196,6 +196,13 @@ class SettingsStore(private val context: Context, private val secrets: SecretBox
     private fun recentSearchesKey(profileId: String) =
         stringPreferencesKey("recent_searches::$profileId")
 
+    /** See [nl.vanvrouwerff.iptv.player.SoundRefusal]. */
+    val soundRefusal: Flow<String?> = pref { it[SOUND_REFUSAL] }
+
+    suspend fun setSoundRefusal(value: String) {
+        context.dataStore.edit { prefs -> prefs[SOUND_REFUSAL] = value }
+    }
+
     /** Epoch millis of the last successful catalogue refresh. 0 = never. */
     val lastRefreshSuccessAt: Flow<Long> = pref { it[LAST_REFRESH_AT] ?: 0L }
 
@@ -418,6 +425,7 @@ class SettingsStore(private val context: Context, private val secrets: SecretBox
         val AUTO_REFRESH_ENABLED = booleanPreferencesKey("auto_refresh_enabled")
         val START_ON_LAST_CHANNEL = booleanPreferencesKey("start_on_last_channel")
         val TRAILERS_AUTOPLAY = booleanPreferencesKey("trailers_autoplay")
+        val SOUND_REFUSAL = stringPreferencesKey("sound_refusal")
         val HARDWARE_AV_SYNC = booleanPreferencesKey("hardware_av_sync")
         val PARENTAL_PIN = stringPreferencesKey("parental_pin")
         val PIN_HASH = stringPreferencesKey("parental_pin_hash")
