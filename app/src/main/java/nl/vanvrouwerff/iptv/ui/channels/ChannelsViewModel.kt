@@ -636,21 +636,17 @@ class ChannelsViewModel : ViewModel() {
             }
         }.map { (movieRows, episodeRows) ->
             val progress = mutableMapOf<String, Float>()
-            val items = buildList<Pair<Channel, Long>> {
-                movieRows.forEach { row ->
-                    val ch = row.channel.toDomain()
-                    progress[ch.id] = fraction(row.positionMs, row.durationMs)
-                    add(ch to row.progressUpdatedAt)
-                }
-                episodeRows.forEach { row ->
-                    val ch = row.episode.toContinueWatchingChannel()
-                    progress[ch.id] = fraction(row.positionMs, row.durationMs)
-                    add(ch to row.progressUpdatedAt)
-                }
+            val movies = movieRows.map { row ->
+                val ch = row.channel.toDomain()
+                progress[ch.id] = fraction(row.positionMs, row.durationMs)
+                ch to row.progressUpdatedAt
             }
-            items.sortedByDescending { it.second }
-                .map { it.first }
-                .take(CONTINUE_LIMIT) to progress.toMap()
+            val episodes = episodeRows.map { row ->
+                val ch = row.episode.toContinueWatchingChannel()
+                progress[ch.id] = fraction(row.positionMs, row.durationMs)
+                ch to row.progressUpdatedAt
+            }
+            newestFirst(movies, episodes) to progress.toMap()
         }
             .flowOn(Dispatchers.Default)
             .onEach { (list, progress) ->
@@ -982,6 +978,13 @@ private data class DerivedFields(
     val heroes: List<Channel>,
     val rails: List<Rail>,
 )
+
+/**
+ * Started films and episodes together, the latest first. Nothing is cut off here: each tab shows
+ * its own kind, and with a shared limit a few new episodes would push films out of "Verder kijken".
+ */
+internal fun newestFirst(movies: List<Pair<Channel, Long>>, episodes: List<Pair<Channel, Long>>): List<Channel> =
+    (movies + episodes).sortedByDescending { it.second }.map { it.first }
 
 /** Channels that are favourites, in the order of [favoriteIds] (the user's own order). */
 internal fun inFavoriteOrder(channels: List<Channel>, favoriteIds: Set<String>): List<Channel> {
