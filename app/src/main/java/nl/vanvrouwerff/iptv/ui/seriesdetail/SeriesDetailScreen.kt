@@ -1,5 +1,6 @@
 package nl.vanvrouwerff.iptv.ui.seriesdetail
 
+import nl.vanvrouwerff.iptv.data.DisplayNames
 import nl.vanvrouwerff.iptv.data.Durations
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -40,6 +41,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,14 +140,16 @@ private fun DetailBody(
     val meta = listOfNotNull(
         state.releaseYear,
         state.rating?.let { "\u2605 $it" },
+        state.seasons.size.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.series_seasons, it, it) },
         state.genre,
     ).joinToString("  \u00B7  ")
 
     Box(modifier = Modifier.fillMaxSize()) {
     DetailScaffold(
-        backdropUrl = state.cover,
+        backdropUrl = state.backdropUrl,
+        posterUrl = state.cover,
         eyebrow = null,
-        title = state.title,
+        title = DisplayNames.withoutYear(state.title, state.releaseYear),
         meta = meta,
         actions = {
             val next = state.nextUp

@@ -87,8 +87,14 @@ class TmdbMovieDetailsRepository {
 
         return MovieDetailsBundle(
             tmdbId = hit.id,
-            backdropUrl = details.backdropPath?.let { BACKDROP_BASE + it },
-            trailerYoutubeKey = pickTrailerKey(details.videos?.results.orEmpty()),
+            info = TitleInfo(
+                backdropUrl = details.backdropPath?.let { BACKDROP_BASE + it },
+                overview = overviewOf(details.translations, details.overview),
+                year = details.releaseDate.year(),
+                rating = details.voteAverage.toFloat(),
+                runtimeMinutes = details.runtime?.takeIf { it > 0 },
+                trailerYoutubeKey = pickTrailerKey(details.videos?.results.orEmpty()),
+            ),
             cast = details.credits?.cast.orEmpty().asSequence()
                 .sortedBy { it.order }
                 .take(MAX_CAST)
@@ -165,13 +171,15 @@ class TmdbMovieDetailsRepository {
 
     data class MovieDetailsBundle(
         val tmdbId: Long,
-        /** Landscape still (w1280) — the hero and detail backdrop; null when TMDB has none. */
-        val backdropUrl: String? = null,
-        /** 11-char YouTube video id, to be wrapped in a YouTube URL at render time. */
-        val trailerYoutubeKey: String?,
+        val info: TitleInfo,
         val cast: List<CastEntry>,
         val similar: List<TmdbMovieItem>,
-    )
+    ) {
+        /** Landscape still (w1280) — the hero and detail backdrop; null when TMDB has none. */
+        val backdropUrl: String? get() = info.backdropUrl
+        /** 11-char YouTube video id, to be wrapped in a YouTube URL at render time. */
+        val trailerYoutubeKey: String? get() = info.trailerYoutubeKey
+    }
 
     data class CastEntry(
         val id: Long,
@@ -190,6 +198,6 @@ class TmdbMovieDetailsRepository {
         private const val MAX_CACHE_ENTRIES: Int = 80
         /** Netflix tops out around 8–10 faces in the cast strip; anything more is noise. */
         private const val MAX_CAST: Int = 10
-        private const val BACKDROP_BASE = "https://image.tmdb.org/t/p/w1280"
+        internal const val BACKDROP_BASE = "https://image.tmdb.org/t/p/w1280"
     }
 }

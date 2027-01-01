@@ -63,7 +63,7 @@ class CategoriesViewModel : ViewModel() {
             }
         }.flatMapLatest { now ->
             dao.observeNowPlaying(now).map { rows ->
-                rows.associate { it.channelKey to NowPlaying(it.title, fraction(now - it.startMs, it.stopMs - it.startMs)) }
+                rows.associate { it.channelKey to NowPlaying(it.title, fraction(now - it.startMs, it.stopMs - it.startMs), it.startMs, it.stopMs) }
             }
         }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())

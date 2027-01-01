@@ -52,6 +52,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +71,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.onFocusChanged
 import nl.vanvrouwerff.iptv.data.DisplayNames
+import nl.vanvrouwerff.iptv.ui.channels.PosterCard
 import nl.vanvrouwerff.iptv.ui.components.AppButton
 import nl.vanvrouwerff.iptv.ui.components.ButtonTone
 import nl.vanvrouwerff.iptv.ui.components.StateMessage
@@ -146,7 +148,8 @@ private fun DetailBody(
     ).joinToString("  \u00B7  ")
 
     DetailScaffold(
-        backdropUrl = state.backdropUrl ?: channel.logoUrl,
+        backdropUrl = state.backdropUrl,
+        posterUrl = channel.logoUrl,
         eyebrow = channel.groupTitle?.let(DisplayNames::clean),
         title = DisplayNames.withoutYear(channel.name, state.releaseYear),
         meta = meta,
@@ -221,7 +224,7 @@ private fun DetailBody(
             ) {
                 PivotRow(contentPadding = RailPadding, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(state.similar, key = { it.id }) { ch ->
-                        RelatedCard(channel = ch, onClick = { onPickRelated(ch) })
+                        PosterCard(channel = ch, width = 132.dp, progressFraction = null, onClick = { onPickRelated(ch) })
                     }
                 }
             }
@@ -232,7 +235,7 @@ private fun DetailBody(
             ) {
                 PivotRow(contentPadding = RailPadding, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(state.related, key = { it.id }) { ch ->
-                        RelatedCard(channel = ch, onClick = { onPickRelated(ch) })
+                        PosterCard(channel = ch, width = 132.dp, progressFraction = null, onClick = { onPickRelated(ch) })
                     }
                 }
             }
@@ -296,6 +299,7 @@ private fun CastAvatar(member: nl.vanvrouwerff.iptv.data.tmdb.TmdbMovieDetailsRe
                 color = IptvPalette.TextPrimary,
                 fontWeight = FontWeight.SemiBold,
             ),
+            textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -317,62 +321,6 @@ private val RailPadding = androidx.compose.foundation.layout.PaddingValues(horiz
 
 /** TMDB CDN base for the circular 185-wide profile thumbnail. */
 private const val TMDB_PROFILE_BASE = "https://image.tmdb.org/t/p/w185"
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun RelatedCard(channel: Channel, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = IptvPalette.SurfaceLift,
-            contentColor = IptvPalette.TextPrimary,
-            focusedContainerColor = IptvPalette.SurfaceLift,
-            focusedContentColor = IptvPalette.TextPrimary,
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        modifier = Modifier
-            .size(width = 132.dp, height = 198.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .tvFocus(focused, shape, FocusStyle.CardScale, FocusStyle.CardBorder),
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (channel.logoUrl != null) {
-                AsyncImage(
-                    model = channel.logoUrl,
-                    contentDescription = channel.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.65f to Color.Transparent,
-                            1f to IptvPalette.BackgroundDeep.copy(alpha = 0.9f),
-                        ),
-                    ),
-            )
-            Text(
-                text = channel.name,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = IptvPalette.TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-            )
-        }
-    }
-}
 
 @Composable
 private fun ResumeIndicator(positionMs: Long, durationMs: Long, fraction: Float) {

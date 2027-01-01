@@ -44,6 +44,21 @@ interface TmdbApi {
     suspend fun getMovieDetails(
         @Path("id") id: Long,
         @Query("language") language: String = "en-US",
-        @Query("append_to_response") append: String = "credits,similar,videos",
+        @Query("append_to_response") append: String = "credits,similar,videos,translations",
     ): TmdbMovieDetailsResponse
+
+    @GET("search/tv")
+    suspend fun searchTv(
+        @Query("query") query: String,
+        @Query("first_air_date_year") year: Int? = null,
+        @Query("language") language: String = "en-US",
+        @Query("include_adult") includeAdult: Boolean = false,
+    ): TmdbTvListResponse
+
+    @GET("tv/{id}")
+    suspend fun getTvDetails(
+        @Path("id") id: Long,
+        @Query("language") language: String = "en-US",
+        @Query("append_to_response") append: String = "translations",
+    ): TmdbTvDetailsResponse
 }

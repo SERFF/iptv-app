@@ -25,6 +25,7 @@ import nl.vanvrouwerff.iptv.R
 import nl.vanvrouwerff.iptv.data.DisplayNames
 import nl.vanvrouwerff.iptv.data.remote.NetErrors
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
+import nl.vanvrouwerff.iptv.data.xtream.XtreamFields
 
 data class Episode(
     /** Unique ID across app: "xt-episode:{episodeId}". */
@@ -68,6 +69,8 @@ data class SeriesDetailState(
     val seriesChannelId: String? = null,
     val title: String = "",
     val cover: String? = null,
+    /** Landscape picture from the provider or TMDB; the screen falls back to [cover]. */
+    val backdropUrl: String? = null,
     val plot: String? = null,
     val genre: String? = null,
     val rating: String? = null,
@@ -168,7 +171,8 @@ class SeriesDetailViewModel : ViewModel() {
                             cover = meta?.cover?.takeIf { it.isNotBlank() } ?: prev.cover,
                             plot = meta?.plot?.takeIf { it.isNotBlank() },
                             genre = meta?.genre?.takeIf { it.isNotBlank() },
-                            rating = meta?.rating?.takeIf { it.isNotBlank() },
+                            rating = DisplayNames.rating(meta?.rating),
+                            backdropUrl = prev.backdropUrl ?: XtreamFields.firstUrl(meta?.backdropPath),
                             releaseYear = meta?.releaseDate?.take(4)
                                 ?.takeIf { y -> y.length == 4 && y.all { it.isDigit() } },
                             seasons = seasons,
@@ -176,12 +180,26 @@ class SeriesDetailViewModel : ViewModel() {
                         )
                     }
                     subscribeToEpisodeProgress(seasons, scope)
+                    addTmdbInfo()
                 },
                 onFailure = { err ->
                     _state.update {
                         it.copy(loading = false, error = NetErrors.describe(app, err))
                     }
                 },
+            )
+        }
+    }
+
+    /** Fills in what the provider left out. */
+    private suspend fun addTmdbInfo() {
+        val info = app.titleInfo.series(_state.value.title) ?: return
+        _state.update {
+            it.copy(
+                backdropUrl = info.backdropUrl ?: it.backdropUrl,
+                plot = it.plot ?: info.overview,
+                rating = it.rating ?: DisplayNames.rating(info.rating),
+                releaseYear = it.releaseYear ?: info.year,
             )
         }
     }

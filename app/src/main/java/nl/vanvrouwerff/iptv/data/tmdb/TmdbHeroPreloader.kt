@@ -10,31 +10,28 @@ import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.ContentType
 
 /**
- * Warms the [TmdbMovieDetailsRepository] cache ahead of time for the visible hero items so
- * `trailerYoutubeKey` is available the moment the hero carousel needs it (no network stall
+ * Warms the [TmdbTitleInfo] cache ahead of time for the visible hero items so
+ * backdrop, text and trailer are available the moment the hero carousel needs it (no network stall
  * on rotation).
  *
  * Fire-and-forget: errors are swallowed — the hero falls back to its backdrop when
  * the trailer isn't ready in time.
  */
 class TmdbHeroPreloader(
-    private val movieDetails: TmdbMovieDetailsRepository,
+    private val titleInfo: TmdbTitleInfo,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     fun warm(heroes: List<Channel>) {
         heroes.asSequence()
-            .filter { it.type == ContentType.MOVIE }
+            .filter { it.type != ContentType.TV }
             .take(MAX_PRELOAD)
             .filter { inFlight.add(it.id) }
             .forEach { ch ->
                 scope.launch {
                     try {
-                        val title = TmdbCatalogueMatcher.normalize(ch.name).ifBlank { ch.name }
-                        runCatching {
-                            movieDetails.lookupMovie(channelId = ch.id, title = title, releaseYear = null)
-                        }.onFailure { Log.w(TAG, "preload failed for ${ch.id}", it) }
+                        runCatching { titleInfo.of(ch) }.onFailure { Log.w(TAG, "preload failed for ${ch.id}", it) }
                     } finally {
                         inFlight.remove(ch.id)
                     }

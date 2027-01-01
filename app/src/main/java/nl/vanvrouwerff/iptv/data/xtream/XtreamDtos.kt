@@ -80,6 +80,7 @@ data class XtreamSeriesInfoMeta(
     val director: String? = null,
     val genre: String? = null,
     @SerialName("releaseDate") val releaseDate: String? = null,
+    @SerialName("backdrop_path") val backdropPath: JsonElement? = null,
     val rating: String? = null,
 )
 

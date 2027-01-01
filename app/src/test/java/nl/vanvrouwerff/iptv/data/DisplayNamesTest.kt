@@ -50,5 +50,20 @@ class DisplayNamesTest {
         assertEquals("1917", DisplayNames.withoutYear("1917", "2019"))
     }
 
+    @Test fun splitsTheYear() {
+        assertEquals("De Stille Haven" to "2021", DisplayNames.splitYear("De Stille Haven (2021)"))
+        assertEquals("De Stille Haven" to "2021", DisplayNames.splitYear("De Stille Haven - 2021"))
+        assertEquals("1917" to null, DisplayNames.splitYear("1917"))
+        assertEquals("Blade Runner 2049" to null, DisplayNames.splitYear("Blade Runner 2049"))
+        assertEquals("1917" to "2019", DisplayNames.splitYear("1917 (2019)"))
+    }
+    @Test fun ratingInDutch() {
+        assertEquals("6,5", DisplayNames.rating("6.487"))
+        assertEquals("7,0", DisplayNames.rating("7"))
+        assertEquals(null, DisplayNames.rating("0"))
+        assertEquals(null, DisplayNames.rating("n/a"))
+    }
+    @Test fun sciFi() = checkCategory("NL┃ SCI-FI & FANTASY", "Sci-Fi & Fantasy")
+
     @Test fun neverReturnsBlank() = check("|NL|", "|NL|")
 }

@@ -55,7 +55,7 @@ data class Rail(
 )
 
 /** What is on now, and how far along it is (0..1). */
-data class NowPlaying(val title: String, val progress: Float)
+data class NowPlaying(val title: String, val progress: Float, val startMs: Long, val stopMs: Long)
 
 /** A programme on TV now or later today that matches the search text. */
 data class ProgrammeHit(val channel: Channel, val title: String, val startMs: Long, val stopMs: Long) {
@@ -336,7 +336,7 @@ class ChannelsViewModel : ViewModel() {
     }
         .flatMapLatest { now -> dao.observeNowPlaying(now).map { list -> now to list } }
         .map { (now, list) ->
-            list.associate { it.channelKey to NowPlaying(it.title, fraction(now - it.startMs, it.stopMs - it.startMs)) }
+            list.associate { it.channelKey to NowPlaying(it.title, fraction(now - it.startMs, it.stopMs - it.startMs), it.startMs, it.stopMs) }
         }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())

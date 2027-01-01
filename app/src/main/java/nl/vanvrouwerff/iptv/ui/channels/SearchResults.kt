@@ -323,7 +323,7 @@ private fun ProgrammeCard(hit: ProgrammeHit, reminded: Boolean, onClick: () -> U
     val now = System.currentTimeMillis()
     val live = hit.isLive(now)
     val clock = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()) }
-    FocusableCard(width = PROGRAMME_CARD_WIDTH, height = 84.dp, onClick = onClick) { focused ->
+    FocusableCard(sizing = Modifier.size(PROGRAMME_CARD_WIDTH, 84.dp), onClick = onClick) { focused ->
         Box(modifier = Modifier.fillMaxSize().background(IptvPalette.SurfaceElevated)) {
             Row(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),

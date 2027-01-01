@@ -23,12 +23,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nl.vanvrouwerff.iptv.IptvApp
 import nl.vanvrouwerff.iptv.data.Channel
+import nl.vanvrouwerff.iptv.data.DisplayNames
 import nl.vanvrouwerff.iptv.data.db.toDomain
 import nl.vanvrouwerff.iptv.data.remote.HttpClient
 import nl.vanvrouwerff.iptv.data.settings.SourceConfig
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbCatalogueMatcher
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbMovieDetailsRepository
 import nl.vanvrouwerff.iptv.data.xtream.XtreamApi
+import nl.vanvrouwerff.iptv.data.xtream.XtreamFields
 
 data class MovieDetailState(
     val loading: Boolean = true,
@@ -161,7 +163,8 @@ class MovieDetailViewModel : ViewModel() {
                     director = meta.director?.takeIf { s -> s.isNotBlank() },
                     genre = meta.genre?.takeIf { s -> s.isNotBlank() },
                     releaseYear = meta.releaseDate?.take(4)?.takeIf { s -> s.length == 4 && s.all { c -> c.isDigit() } },
-                    rating = meta.rating?.takeIf { s -> s.isNotBlank() },
+                    rating = DisplayNames.rating(meta.rating),
+                    backdropUrl = it.backdropUrl ?: XtreamFields.firstUrl(meta.backdropPath),
                     country = meta.country?.takeIf { s -> s.isNotBlank() },
                     durationLabel = formatDuration(meta.durationSecs, meta.duration),
                     // If TMDB hasn't populated a trailer yet, use whatever Xtream provided —
@@ -216,7 +219,11 @@ class MovieDetailViewModel : ViewModel() {
         _state.update { prev ->
             prev.copy(
                 castList = bundle.cast,
-                backdropUrl = bundle.backdropUrl,
+                backdropUrl = bundle.backdropUrl ?: prev.backdropUrl,
+                plot = prev.plot ?: bundle.info.overview,
+                releaseYear = prev.releaseYear ?: bundle.info.year,
+                rating = prev.rating ?: DisplayNames.rating(bundle.info.rating),
+                durationLabel = prev.durationLabel ?: bundle.info.runtimeMinutes?.let { Durations.label(it * 60_000L) },
                 trailerUrl = trailer ?: prev.trailerUrl,
             )
         }

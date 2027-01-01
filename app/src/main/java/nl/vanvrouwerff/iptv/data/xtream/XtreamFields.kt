@@ -1,5 +1,6 @@
 package nl.vanvrouwerff.iptv.data.xtream
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -16,6 +17,14 @@ internal object XtreamFields {
     /** Unix seconds to epoch millis; 0 when missing or not a date. */
     fun epochMs(seconds: JsonElement?): Long =
         number(seconds)?.toLong()?.takeIf { it in 1..MAX_SECONDS }?.times(1000) ?: 0L
+
+    /** First picture address in a text or a list of them; panels send either. */
+    fun firstUrl(value: JsonElement?): String? {
+        val candidates = (value as? JsonArray)?.toList() ?: listOfNotNull(value)
+        return candidates.firstNotNullOfOrNull { item ->
+            (item as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        }
+    }
 
     private fun number(value: JsonElement?): Double? =
         (value as? JsonPrimitive)?.contentOrNull?.trim()?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it.isFinite() }

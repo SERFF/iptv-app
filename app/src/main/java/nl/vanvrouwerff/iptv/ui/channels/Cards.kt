@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -66,6 +68,7 @@ import nl.vanvrouwerff.iptv.ui.components.ChannelLogo
 import nl.vanvrouwerff.iptv.ui.components.LocalWatchedIds
 import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.ContentType
+import nl.vanvrouwerff.iptv.data.DisplayNames
 import nl.vanvrouwerff.iptv.ui.theme.FocusStyle
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
 import nl.vanvrouwerff.iptv.ui.theme.tvFocus
@@ -151,8 +154,7 @@ internal fun LogoCard(
     onLongClick: (() -> Unit)? = null,
 ) {
     FocusableCard(
-        width = width,
-        height = width * LOGO_CARD_RATIO,
+        sizing = cardSize(width, LOGO_CARD_RATIO),
         onClick = onClick,
         onLongClick = onLongClick,
         focusRequester = focusRequester,
@@ -220,8 +222,7 @@ internal fun PosterCard(
     onLongClick: (() -> Unit)? = null,
 ) {
     FocusableCard(
-        width = width,
-        height = width * 1.5f,
+        sizing = cardSize(width, POSTER_CARD_RATIO),
         onClick = onClick,
         onLongClick = onLongClick,
         focusRequester = focusRequester,
@@ -249,7 +250,9 @@ internal fun PosterCard(
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
-            } else {
+            }
+            val (title, year) = remember(channel.name) { DisplayNames.splitYear(channel.name) }
+            if (poster == null) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -257,41 +260,28 @@ internal fun PosterCard(
                             Brush.verticalGradient(
                                 listOf(IptvPalette.AccentDeep, IptvPalette.SurfaceLift),
                             )
-                        ),
+                        )
+                        .padding(14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = channel.name.take(2).uppercase(),
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.Black,
-                            color = Color.White.copy(alpha = 0.85f),
-                        ),
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = IptvPalette.TextPrimary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+            } else if (focused || channel.id.startsWith("xt-episode:")) {
+                // The artwork carries the title already, so ours only comes with the focus. An episode
+                // always shows it: which one it is can't be seen on the poster of the series.
+                PosterCaption(
+                    title = title,
+                    meta = listOfNotNull(year, DisplayNames.rating(channel.rating)?.let { "\u2605 $it" }).joinToString("  \u00B7  "),
+                    modifier = Modifier.align(Alignment.BottomStart),
+                )
             }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.4f)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, IptvPalette.BackgroundDeep.copy(alpha = 0.92f)),
-                        )
-                    )
-            )
-            Text(
-                text = channel.name,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (focused) Color.White else IptvPalette.TextPrimary,
-                ),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
             if (channel.id in LocalWatchedIds.current) {
                 Box(
                     modifier = Modifier
@@ -315,6 +305,38 @@ internal fun PosterCard(
                     modifier = Modifier.align(Alignment.BottomStart),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PosterCaption(title: String, meta: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.4f to IptvPalette.BackgroundDeep.copy(alpha = 0.8f),
+                    1f to IptvPalette.BackgroundDeep.copy(alpha = 0.96f),
+                ),
+            )
+            .padding(start = 12.dp, end = 12.dp, top = 36.dp, bottom = 10.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (meta.isNotEmpty()) {
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelMedium,
+                color = IptvPalette.TextSecondary,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -344,8 +366,7 @@ internal fun CardProgressBar(fraction: Float, modifier: Modifier = Modifier) {
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun FocusableCard(
-    width: Dp,
-    height: Dp,
+    sizing: Modifier,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     focusRequester: FocusRequester? = null,
@@ -365,8 +386,7 @@ internal fun FocusableCard(
             focusedContentColor = IptvPalette.TextPrimary,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        modifier = Modifier
-            .size(width = width, height = height)
+        modifier = sizing
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
                 // Only real changes: every card reports "not focused" when it first appears,
@@ -387,6 +407,16 @@ private val POSTER_CARD_WIDTH = 160.dp
 private val LOGO_CARD_WIDTH = 204.dp
 
 private const val LOGO_CARD_RATIO = 0.62f
+
+private const val POSTER_CARD_RATIO = 1.5f
+
+/** [ratio] is height over width. Without a width the card fills its column in a grid. */
+private fun cardSize(width: Dp, ratio: Float): Modifier =
+    if (width == Dp.Unspecified) {
+        Modifier.fillMaxWidth().aspectRatio(1f / ratio)
+    } else {
+        Modifier.size(width = width, height = width * ratio)
+    }
 
 internal const val MIN_VISIBLE_PROGRESS = 0.001f
 
@@ -443,8 +473,7 @@ internal fun CardContextMenu(
 @Composable
 internal fun SeeAllCard(isPoster: Boolean, onClick: () -> Unit) {
     FocusableCard(
-        width = if (isPoster) POSTER_CARD_WIDTH else LOGO_CARD_WIDTH,
-        height = if (isPoster) POSTER_CARD_WIDTH * 1.5f else LOGO_CARD_WIDTH * LOGO_CARD_RATIO,
+        sizing = if (isPoster) cardSize(POSTER_CARD_WIDTH, POSTER_CARD_RATIO) else cardSize(LOGO_CARD_WIDTH, LOGO_CARD_RATIO),
         onClick = onClick,
     ) { focused ->
         Box(

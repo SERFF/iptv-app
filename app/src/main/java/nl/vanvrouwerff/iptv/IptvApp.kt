@@ -39,6 +39,7 @@ import nl.vanvrouwerff.iptv.data.settings.LoginProtection
 import nl.vanvrouwerff.iptv.data.settings.SettingsStore
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbHeroPreloader
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbMovieDetailsRepository
+import nl.vanvrouwerff.iptv.data.tmdb.TmdbTitleInfo
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbPopularRepository
 import nl.vanvrouwerff.iptv.data.tmdb.TmdbPosters
 
@@ -80,9 +81,10 @@ class IptvApp : Application(), ImageLoaderFactory {
     val tmdbMovieDetails: TmdbMovieDetailsRepository by lazy {
         TmdbMovieDetailsRepository()
     }
+    val titleInfo: TmdbTitleInfo by lazy { TmdbTitleInfo(tmdbMovieDetails) }
     val tmdbPosters: TmdbPosters by lazy { TmdbPosters() }
     val tmdbHeroPreloader: TmdbHeroPreloader by lazy {
-        TmdbHeroPreloader(tmdbMovieDetails)
+        TmdbHeroPreloader(titleInfo)
     }
 
     /**

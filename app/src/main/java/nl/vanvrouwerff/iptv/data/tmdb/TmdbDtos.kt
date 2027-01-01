@@ -58,10 +58,36 @@ data class TmdbMovieDetailsResponse(
     @SerialName("release_date") val releaseDate: String? = null,
     val runtime: Int? = null,
     @SerialName("backdrop_path") val backdropPath: String? = null,
+    val overview: String? = null,
+    @SerialName("vote_average") val voteAverage: Double = 0.0,
+    val translations: TmdbTranslations? = null,
     val credits: TmdbCreditsResponse? = null,
     val similar: TmdbMovieListResponse? = null,
     val videos: TmdbVideosResponse? = null,
 )
+
+@Serializable
+data class TmdbTvDetailsResponse(
+    val id: Long,
+    @SerialName("first_air_date") val firstAirDate: String? = null,
+    @SerialName("backdrop_path") val backdropPath: String? = null,
+    @SerialName("number_of_seasons") val numberOfSeasons: Int? = null,
+    val overview: String? = null,
+    @SerialName("vote_average") val voteAverage: Double = 0.0,
+    val translations: TmdbTranslations? = null,
+)
+
+@Serializable
+data class TmdbTranslations(val translations: List<TmdbTranslation> = emptyList())
+
+@Serializable
+data class TmdbTranslation(
+    @SerialName("iso_639_1") val language: String = "",
+    val data: TmdbTranslatedText? = null,
+)
+
+@Serializable
+data class TmdbTranslatedText(val overview: String? = null)
 
 @Serializable
 data class TmdbCreditsResponse(

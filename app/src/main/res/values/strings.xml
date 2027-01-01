@@ -173,6 +173,10 @@
     <string name="profiles_delete_cancel">Annuleren</string>
     <string name="profiles_emoji_label">Avatar</string>
     <string name="profiles_emoji_none">Letter</string>
+    <plurals name="series_seasons">
+        <item quantity="one">%1$d seizoen</item>
+        <item quantity="other">%1$d seizoenen</item>
+    </plurals>
     <plurals name="categories_channels">
         <item quantity="one">%1$d zender</item>
         <item quantity="other">%1$d zenders</item>

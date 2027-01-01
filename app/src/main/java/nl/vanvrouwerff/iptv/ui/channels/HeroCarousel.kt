@@ -5,6 +5,7 @@ import nl.vanvrouwerff.iptv.data.DisplayNames
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +50,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,10 +74,13 @@ import nl.vanvrouwerff.iptv.ui.components.ChannelLogo
 import nl.vanvrouwerff.iptv.ui.components.AppIconButton
 import nl.vanvrouwerff.iptv.ui.components.ButtonTone
 import nl.vanvrouwerff.iptv.ui.components.Motion
+import nl.vanvrouwerff.iptv.ui.components.POSTER_ART_DELAY_MS
+import nl.vanvrouwerff.iptv.ui.components.PosterArt
+import nl.vanvrouwerff.iptv.ui.components.clockTime
 import nl.vanvrouwerff.iptv.data.Channel
 import nl.vanvrouwerff.iptv.data.ContentType
-import nl.vanvrouwerff.iptv.data.tmdb.TmdbCatalogueMatcher
-import nl.vanvrouwerff.iptv.data.tmdb.TmdbClient
+import nl.vanvrouwerff.iptv.data.Durations
+import nl.vanvrouwerff.iptv.data.tmdb.TitleInfo
 import nl.vanvrouwerff.iptv.ui.theme.IptvPalette
 
 /** How long each hero slot holds before the carousel rotates to the next one. */
@@ -184,7 +190,7 @@ internal fun HeroCarousel(
             HeroBanner(
                 channel = channel,
                 isLastWatched = channel.id == lastWatchedId,
-                nowPlaying = onAir(channel, nowPlaying)?.title,
+                nowPlaying = onAir(channel, nowPlaying),
                 progressFraction = progressById[channel.id],
                 focusRequester = focusRequester,
                 hoverChannel = hoverChannel,
@@ -233,7 +239,7 @@ private fun HeroDots(total: Int, current: Int, modifier: Modifier = Modifier) {
 private fun HeroBanner(
     channel: Channel,
     isLastWatched: Boolean,
-    nowPlaying: String?,
+    nowPlaying: NowPlaying?,
     progressFraction: Float?,
     focusRequester: FocusRequester? = null,
     hoverChannel: Channel? = null,
@@ -268,32 +274,35 @@ private fun HeroBanner(
     var trailerKey by remember(channel.id) { mutableStateOf<String?>(null) }
     var trailerActive by remember(channel.id) { mutableStateOf(false) }
     var trailerMuted by remember(channel.id) { mutableStateOf(true) }
-    var backdropUrl by remember(channel.id) { mutableStateOf<String?>(null) }
-    if (channel.type == ContentType.MOVIE && TmdbClient.isConfigured) {
-        LaunchedEffect(channel.id, trailersEnabled) {
-            val bundle = lookupHeroBundle(channel)
-            backdropUrl = bundle?.backdropUrl
-            if (!trailersEnabled) {
-                trailerActive = false
-                return@LaunchedEffect
-            }
-            val key = bundle?.trailerYoutubeKey ?: return@LaunchedEffect
-            trailerKey = key
-            kotlinx.coroutines.delay(HERO_TRAILER_DELAY_MS)
-            trailerActive = true
+    var info by remember(channel.id) { mutableStateOf<TitleInfo?>(null) }
+    // Holds the poster back for a moment, or it flashes by before the landscape picture is there.
+    var usePoster by remember(channel.id) { mutableStateOf(false) }
+    LaunchedEffect(channel.id) {
+        kotlinx.coroutines.delay(POSTER_ART_DELAY_MS)
+        usePoster = true
+    }
+    LaunchedEffect(channel.id, trailersEnabled) {
+        val found = IptvApp.get().titleInfo.of(channel)
+        info = found
+        if (found?.backdropUrl == null) usePoster = true
+        if (!trailersEnabled) {
+            trailerActive = false
+            return@LaunchedEffect
         }
+        val key = found?.trailerYoutubeKey ?: return@LaunchedEffect
+        trailerKey = key
+        kotlinx.coroutines.delay(HERO_TRAILER_DELAY_MS)
+        trailerActive = true
     }
 
     // Focused rail card repaints the hero background (debounced upstream).
-    var hoverBackdrop by remember { mutableStateOf<String?>(null) }
+    var hoverBackdrop by remember { mutableStateOf<HeroArt?>(null) }
     LaunchedEffect(hoverChannel?.id) {
         val hover = hoverChannel
         hoverBackdrop = when {
             hover == null || hover.id == channel.id -> null
-            hover.type == ContentType.MOVIE && TmdbClient.isConfigured ->
-                lookupHeroBundle(hover)?.backdropUrl ?: hover.logoUrl
-            hover.type == ContentType.SERIES -> hover.logoUrl
-            else -> null
+            hover.type == ContentType.TV -> null
+            else -> heroArt(IptvApp.get().titleInfo.of(hover)?.backdropUrl, hover.logoUrl)
         }
     }
     val trailerAlpha = animateFloatAsState(
@@ -310,39 +319,14 @@ private fun HeroBanner(
             .clip(RoundedCornerShape(24.dp))
             .background(IptvPalette.SurfaceLift),
     ) {
-        val isPoster = channel.type != ContentType.TV
-        val logo = channel.logoUrl
-
-        if (isPoster && (backdropUrl ?: logo) != null) {
-            AsyncImage(
-                model = backdropUrl ?: logo,
-                contentDescription = channel.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
+        if (channel.logoUrl.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(IptvPalette.AccentDeep, IptvPalette.SurfaceLift),
-                        )
-                    ),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                if (logo != null) {
-                    AsyncImage(
-                        model = logo,
-                        contentDescription = channel.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .padding(end = 96.dp)
-                            .size(width = 360.dp, height = 220.dp),
-                    )
-                }
-            }
+                    .background(Brush.verticalGradient(listOf(IptvPalette.AccentDeep, IptvPalette.SurfaceLift))),
+            )
         }
+        HeroPicture(heroArt(info?.backdropUrl, channel.logoUrl.takeIf { usePoster }))
 
         val trailerShown by remember { androidx.compose.runtime.derivedStateOf { trailerAlpha.value > 0f } }
         if (trailerKey != null && (trailerShown || trailerActive)) {
@@ -356,20 +340,7 @@ private fun HeroBanner(
             }
         }
 
-        androidx.compose.animation.Crossfade(
-            targetState = hoverBackdrop,
-            animationSpec = tween(500),
-            label = "hero-hover-backdrop",
-        ) { url ->
-            if (url != null) {
-                AsyncImage(
-                    model = url,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
+        HeroPicture(hoverBackdrop)
 
         Box(
             modifier = Modifier
@@ -422,8 +393,9 @@ private fun HeroBanner(
                 )
                 Spacer(Modifier.height(6.dp))
             }
+            val (title, ownYear) = remember(channel.name) { DisplayNames.splitYear(channel.name) }
             Text(
-                text = channel.name,
+                text = title,
                 style = MaterialTheme.typography.displaySmall.copy(
                     fontWeight = FontWeight.ExtraBold,
                     color = IptvPalette.TextPrimary,
@@ -431,6 +403,7 @@ private fun HeroBanner(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            HeroFacts(channel, ownYear, info)
             if (progressFraction != null && progressFraction > MIN_VISIBLE_PROGRESS) {
                 Spacer(Modifier.height(14.dp))
                 Box(
@@ -537,15 +510,67 @@ private fun AccentPill(text: String) {
     }
 }
 
-private const val RESTORE_FALLBACK_MS: Long = 800L
-
-private suspend fun lookupHeroBundle(channel: Channel) = runCatching {
-    IptvApp.get().tmdbMovieDetails.lookupMovie(
-        channelId = channel.id,
-        title = TmdbCatalogueMatcher.normalize(channel.name).ifBlank { channel.name },
-        releaseYear = null,
+/** Year, rating, length and the first lines of the story, as far as they are known. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun HeroFacts(channel: Channel, year: String?, info: TitleInfo?) {
+    val seasons = info?.seasons?.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.series_seasons, it, it) }
+    val facts = listOfNotNull(
+        year ?: info?.year,
+        (DisplayNames.rating(channel.rating) ?: DisplayNames.rating(info?.rating ?: 0f))?.let { "\u2605 $it" },
+        info?.runtimeMinutes?.let { Durations.label(it * 60_000L) },
+        seasons,
     )
-}.getOrNull()
+    if (facts.isNotEmpty()) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = facts.joinToString("  \u00B7  "),
+            style = MaterialTheme.typography.titleSmall,
+            color = IptvPalette.TextPrimary,
+            maxLines = 1,
+        )
+    }
+    info?.overview?.let {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = it,
+            style = MaterialTheme.typography.bodyMedium,
+            color = IptvPalette.TextSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private data class HeroArt(val url: String, val isPoster: Boolean)
+
+private fun heroArt(backdropUrl: String?, posterUrl: String?): HeroArt? =
+    backdropUrl?.let { HeroArt(it, isPoster = false) }
+        ?: posterUrl?.takeIf { it.isNotBlank() }?.let { HeroArt(it, isPoster = true) }
+
+@Composable
+private fun HeroPicture(art: HeroArt?) {
+    Crossfade(targetState = art, animationSpec = tween(500), label = "hero-picture") { shown ->
+        when {
+            shown == null -> Unit
+            shown.isPoster -> Box(Modifier.fillMaxSize().background(IptvPalette.SurfaceLift)) {
+                PosterArt(
+                    url = shown.url,
+                    posterHeight = HERO_HEIGHT - 56.dp,
+                    padding = PaddingValues(top = 28.dp, end = 48.dp),
+                )
+            }
+            else -> AsyncImage(
+                model = shown.url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+private const val RESTORE_FALLBACK_MS: Long = 800L
 
 /**
  * Live-TV hero: a compact "last watched" card with Now/Next, so the favourites rail sits
@@ -556,12 +581,12 @@ private suspend fun lookupHeroBundle(channel: Channel) = runCatching {
 private fun CompactTvHero(
     channel: Channel,
     isLastWatched: Boolean,
-    nowPlaying: String?,
+    nowPlaying: NowPlaying?,
     focusRequester: FocusRequester,
     onPlay: () -> Unit,
 ) {
     var nextTitle by remember(channel.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(channel.epgChannelId, nowPlaying) {
+    LaunchedEffect(channel.epgChannelId, nowPlaying?.startMs) {
         val key = channel.epgChannelId ?: return@LaunchedEffect
         nextTitle = runCatching {
             IptvApp.get().database.channelDao()
@@ -611,14 +636,26 @@ private fun CompactTvHero(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!nowPlaying.isNullOrBlank()) {
+            if (nowPlaying != null) {
                 Text(
-                    text = stringResource(R.string.epg_now_prefix, nowPlaying),
+                    text = stringResource(R.string.epg_now_prefix, nowPlaying.title),
                     style = MaterialTheme.typography.bodyMedium,
                     color = IptvPalette.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                ) {
+                    Box(Modifier.width(220.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.18f))) { CardProgressBar(nowPlaying.progress) }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "${clockTime(nowPlaying.startMs)} \u2013 ${clockTime(nowPlaying.stopMs)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = IptvPalette.TextSecondary,
+                    )
+                }
             }
             nextTitle?.let {
                 Text(

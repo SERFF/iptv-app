@@ -47,6 +47,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -202,7 +203,7 @@ fun CategoriesScreen(
                 val gridState = remember(state.itemsCategory, state.sort) { LazyGridState() }
                 PivotGrid(
                     state = gridState,
-                    columns = if (type == ContentType.TV) GridCells.Adaptive(164.dp) else GridCells.Adaptive(120.dp),
+                    columns = GridCells.Fixed(if (type == ContentType.TV) 3 else 4),
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     contentPadding = PaddingValues(top = 12.dp, bottom = 48.dp, start = 12.dp, end = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -212,14 +213,14 @@ fun CategoriesScreen(
                         when (type) {
                             ContentType.TV -> LogoCard(
                                 channel = channel,
-                                width = 164.dp,
+                                width = Dp.Unspecified,
                                 progressFraction = channel.epgChannelId?.let { nowPlaying[it]?.progress },
                                 nowPlaying = channel.epgChannelId?.let { nowPlaying[it]?.title },
                                 onClick = { if (channel.streamUrl != null) onOpen(channel, playable) },
                             )
                             ContentType.MOVIE, ContentType.SERIES -> PosterCard(
                                 channel = channel,
-                                width = 120.dp,
+                                width = Dp.Unspecified,
                                 progressFraction = null,
                                 onClick = { onOpen(channel, playable) },
                             )

@@ -32,6 +32,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import nl.vanvrouwerff.iptv.ui.components.DEFAULT_PIVOT
+import nl.vanvrouwerff.iptv.ui.components.POSTER_ART_DELAY_MS
+import nl.vanvrouwerff.iptv.ui.components.PosterArt
 import nl.vanvrouwerff.iptv.ui.components.PivotColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
@@ -54,6 +56,8 @@ import nl.vanvrouwerff.iptv.ui.theme.tvFocus
 @Composable
 fun DetailScaffold(
     backdropUrl: String?,
+    /** Used when there turns out to be no landscape picture. */
+    posterUrl: String?,
     eyebrow: String?,
     title: String,
     meta: String?,
@@ -62,6 +66,11 @@ fun DetailScaffold(
     sections: LazyListScope.() -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize().background(IptvPalette.BackgroundDeep)) {
+        var usePoster by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(POSTER_ART_DELAY_MS)
+            usePoster = true
+        }
         if (backdropUrl != null) {
             AsyncImage(
                 model = backdropUrl,
@@ -69,6 +78,14 @@ fun DetailScaffold(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+        } else if (posterUrl != null) {
+            if (usePoster) {
+                PosterArt(
+                    url = posterUrl,
+                    posterHeight = 330.dp,
+                    padding = PaddingValues(top = 48.dp, end = DETAIL_H_PADDING),
+                )
+            }
         } else {
             Box(
                 modifier = Modifier.fillMaxSize().background(
