@@ -5,13 +5,14 @@ import nl.vanvrouwerff.iptv.data.DisplayNames
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,8 +32,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,10 +49,14 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
@@ -95,7 +104,7 @@ private const val HERO_TRAILER_DELAY_MS: Long = 2_500L
 /** Leaves the title of the first rail and the top of its cards visible on a 540dp screen. */
 internal val HERO_HEIGHT = 340.dp
 
-private const val HERO_SWAP_FOCUS_DELAY_MS: Long = 650L
+private const val HERO_FADE_MS = 600
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -154,16 +163,11 @@ internal fun HeroCarousel(
         index = ((index + delta) % heroes.size + heroes.size) % heroes.size
         manualStep++
     }
-    // After a manual step the old banner (and its focused Play button) leaves the
-    // composition; hand focus to the new banner's Play button once the swap has settled.
+    // Each title starts on its Play button; the sound button of the previous one may be gone.
     LaunchedEffect(manualStep) {
-        if (manualStep > 0) {
-            kotlinx.coroutines.delay(HERO_SWAP_FOCUS_DELAY_MS)
-            runCatching { focusRequester.requestFocus() }
-        }
+        if (manualStep > 0) runCatching { focusRequester.requestFocus() }
     }
-    // Pause while the hero holds focus: rotating swaps the focused Play button out of the
-    // composition (focus jumps away) and OK could start a title the user didn't see.
+    // Pause while the hero holds focus, or OK could start a title the user didn't see.
     var heroFocused by remember { mutableStateOf(false) }
     if (heroes.size > 1 && !heroFocused) {
         LaunchedEffect(heroes) {
@@ -181,26 +185,20 @@ internal fun HeroCarousel(
             if (it.hasFocus) focusController?.onHeroFocused()
         },
     ) {
-        AnimatedContent(
-            targetState = index.coerceIn(0, heroes.lastIndex),
-            transitionSpec = { fadeIn(tween(600)) togetherWith fadeOut(tween(600)) },
-            label = "hero-carousel",
-        ) { i ->
-            val channel = heroes[i]
-            HeroBanner(
-                channel = channel,
-                isLastWatched = channel.id == lastWatchedId,
-                nowPlaying = onAir(channel, nowPlaying),
-                progressFraction = progressById[channel.id],
-                focusRequester = focusRequester,
-                hoverChannel = hoverChannel,
-                trailersEnabled = trailersEnabled,
-                onPrev = if (heroes.size > 1) ({ step(-1) }) else null,
-                onNext = if (heroes.size > 1) ({ step(+1) }) else null,
-                onPlay = { onPlay(channel) },
-                onMoreInfo = { onMoreInfo(channel) },
-            )
-        }
+        val channel = heroes[index.coerceIn(0, heroes.lastIndex)]
+        HeroBanner(
+            channel = channel,
+            isLastWatched = channel.id == lastWatchedId,
+            nowPlaying = onAir(channel, nowPlaying),
+            progressFraction = progressById[channel.id],
+            focusRequester = focusRequester,
+            hoverChannel = hoverChannel,
+            trailersEnabled = trailersEnabled,
+            onPrev = if (heroes.size > 1) ({ step(-1) }) else null,
+            onNext = if (heroes.size > 1) ({ step(+1) }) else null,
+            onPlay = { onPlay(channel) },
+            onMoreInfo = { onMoreInfo(channel) },
+        )
         if (heroes.size > 1) {
             HeroDots(
                 total = heroes.size,
@@ -234,6 +232,10 @@ private fun HeroDots(total: Int, current: Int, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * One banner for all titles in turn. Only the picture and the text fade when the title changes:
+ * fading two whole banners over each other made the Formuler draw every pixel many times.
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun HeroBanner(
@@ -307,11 +309,11 @@ private fun HeroBanner(
     }
     val trailerAlpha = animateFloatAsState(
         targetValue = if (trailerActive && trailerKey != null && hoverBackdrop == null) 1f else 0f,
-        animationSpec = tween(600),
+        animationSpec = tween(HERO_FADE_MS),
         label = "hero-trailer-alpha",
     )
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(HERO_HEIGHT)
@@ -319,14 +321,11 @@ private fun HeroBanner(
             .clip(RoundedCornerShape(24.dp))
             .background(IptvPalette.SurfaceLift),
     ) {
-        if (channel.logoUrl.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(IptvPalette.AccentDeep, IptvPalette.SurfaceLift))),
-            )
-        }
-        HeroPicture(heroArt(info?.backdropUrl, channel.logoUrl.takeIf { usePoster }))
+        val own = heroArt(info?.backdropUrl, channel.logoUrl.takeIf { usePoster })
+        HeroPicture(
+            art = hoverBackdrop ?: own ?: HeroArt.None.takeIf { channel.logoUrl.isNullOrBlank() },
+            owner = channel.id,
+        )
 
         val trailerShown by remember { androidx.compose.runtime.derivedStateOf { trailerAlpha.value > 0f } }
         if (trailerKey != null && (trailerShown || trailerActive)) {
@@ -340,29 +339,24 @@ private fun HeroBanner(
             }
         }
 
-        HeroPicture(hoverBackdrop)
-
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0f to IptvPalette.BackgroundDeep.copy(alpha = 0.95f),
-                        0.55f to IptvPalette.BackgroundDeep.copy(alpha = 0.35f),
-                        1f to Color.Transparent,
-                    )
+            modifier = Modifier.fillMaxSize().drawWithCache {
+                val side = Brush.horizontalGradient(
+                    0f to IptvPalette.BackgroundDeep.copy(alpha = 0.95f),
+                    0.55f to IptvPalette.BackgroundDeep.copy(alpha = 0.35f),
+                    1f to Color.Transparent,
                 )
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.75f to Color.Transparent,
-                        1f to IptvPalette.BackgroundDeep.copy(alpha = 0.6f),
-                    )
+                val top = size.height * 0.75f
+                val bottom = Brush.verticalGradient(
+                    listOf(Color.Transparent, IptvPalette.BackgroundDeep.copy(alpha = 0.6f)),
+                    startY = top,
+                    endY = size.height,
                 )
+                onDrawBehind {
+                    drawRect(side)
+                    drawRect(bottom, topLeft = Offset(0f, top), size = Size(size.width, size.height - top))
+                }
+            },
         )
 
         Column(
@@ -372,54 +366,23 @@ private fun HeroBanner(
                 .padding(start = 48.dp, top = 28.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.Bottom,
         ) {
-            // Status pills — show at most one so we don't stack too much chrome over the art.
-            when {
-                isLastWatched -> {
-                    AccentPill(text = stringResource(R.string.channels_last_watched))
-                    Spacer(Modifier.height(16.dp))
+            // The text on its way out keeps its own facts.
+            val texts = remember { mutableStateMapOf<String, HeroText>() }
+            val current = HeroText(channel, isLastWatched, progressFraction, info)
+            SideEffect { texts[channel.id] = current }
+            AnimatedContent(
+                targetState = channel.id,
+                transitionSpec = {
+                    EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished using null
+                },
+                contentAlignment = Alignment.BottomStart,
+                label = "hero-text",
+            ) { id ->
+                val text = if (id == channel.id) current else texts[id] ?: return@AnimatedContent
+                val alpha = transition.animateFloat({ tween(HERO_FADE_MS) }, label = "hero-text-alpha") {
+                    if (it == EnterExitState.Visible) 1f else 0f
                 }
-                else -> Unit
-            }
-            channel.groupTitle?.takeIf { !channel.name.startsWith(it) }?.let {
-                Text(
-                    text = DisplayNames.category(it).uppercase(),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        color = IptvPalette.TextSecondary,
-                        letterSpacing = 2.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(6.dp))
-            }
-            val (title, ownYear) = remember(channel.name) { DisplayNames.splitYear(channel.name) }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    color = IptvPalette.TextPrimary,
-                ),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            HeroFacts(channel, ownYear, info)
-            if (progressFraction != null && progressFraction > MIN_VISIBLE_PROGRESS) {
-                Spacer(Modifier.height(14.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.7f)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(IptvPalette.SurfaceElevated),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
-                            .background(IptvPalette.Accent),
-                    )
-                }
+                HeroTextColumn(text, Modifier.fillMaxWidth().fade(alpha))
             }
             Spacer(Modifier.height(16.dp))
             val showSound = trailerActive && trailerKey != null && hoverBackdrop == null
@@ -477,6 +440,76 @@ private fun HeroBanner(
             }
         }
     }
+}
+
+private data class HeroText(
+    val channel: Channel,
+    val isLastWatched: Boolean,
+    val progressFraction: Float?,
+    val info: TitleInfo?,
+)
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun HeroTextColumn(text: HeroText, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        // Status pills — show at most one so we don't stack too much chrome over the art.
+        when {
+            text.isLastWatched -> {
+                AccentPill(text = stringResource(R.string.channels_last_watched))
+                Spacer(Modifier.height(16.dp))
+            }
+            else -> Unit
+        }
+        text.channel.groupTitle?.takeIf { !text.channel.name.startsWith(it) }?.let {
+            Text(
+                text = DisplayNames.category(it).uppercase(),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = IptvPalette.TextSecondary,
+                    letterSpacing = 2.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+        val (title, ownYear) = remember(text.channel.name) { DisplayNames.splitYear(text.channel.name) }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.displaySmall.copy(
+                fontWeight = FontWeight.ExtraBold,
+                color = IptvPalette.TextPrimary,
+            ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        HeroFacts(text.channel, ownYear, text.info)
+        val progressFraction = text.progressFraction
+        if (progressFraction != null && progressFraction > MIN_VISIBLE_PROGRESS) {
+            Spacer(Modifier.height(14.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.7f)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(IptvPalette.SurfaceElevated),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
+                        .background(IptvPalette.Accent),
+                )
+            }
+        }
+    }
+}
+
+/** Fades without an off-screen copy: each shape is simply drawn see-through. */
+private fun Modifier.fade(alpha: State<Float>): Modifier = graphicsLayer {
+    this.alpha = alpha.value
+    compositingStrategy = CompositingStrategy.ModulateAlpha
 }
 
 @Composable
@@ -542,33 +575,81 @@ private fun HeroFacts(channel: Channel, year: String?, info: TitleInfo?) {
     }
 }
 
-private data class HeroArt(val url: String, val isPoster: Boolean)
+private data class HeroArt(val url: String, val isPoster: Boolean) {
+    companion object {
+        /** The title has no picture at all. */
+        val None = HeroArt("none", isPoster = false)
+        /** Its picture is not known yet, or doesn't load. */
+        val Plain = HeroArt("plain", isPoster = false)
+    }
+}
 
 private fun heroArt(backdropUrl: String?, posterUrl: String?): HeroArt? =
     backdropUrl?.let { HeroArt(it, isPoster = false) }
         ?: posterUrl?.takeIf { it.isNotBlank() }?.let { HeroArt(it, isPoster = true) }
 
+/** A picture on its way in, or the one that is there. */
+private class PictureLayer(val art: HeroArt) {
+    val alpha = Animatable(0f)
+    var ready by mutableStateOf(art == HeroArt.None || art == HeroArt.Plain)
+    var failed by mutableStateOf(false)
+}
+
+/**
+ * Lays each new [art] over the previous picture and fades it in once it is loaded; what is below
+ * goes away when it is covered. While the art of a new [owner] is unknown the old picture stays
+ * for a moment, so there is no dip to an empty banner between two titles.
+ */
 @Composable
-private fun HeroPicture(art: HeroArt?) {
-    Crossfade(targetState = art, animationSpec = tween(500), label = "hero-picture") { shown ->
-        when {
-            shown == null -> Unit
-            shown.isPoster -> Box(Modifier.fillMaxSize().background(IptvPalette.SurfaceLift)) {
-                PosterArt(
-                    url = shown.url,
-                    posterHeight = HERO_HEIGHT - 56.dp,
-                    padding = PaddingValues(top = 28.dp, end = 48.dp),
-                )
+private fun HeroPicture(art: HeroArt?, owner: String) {
+    val layers = remember { mutableStateListOf<PictureLayer>() }
+    LaunchedEffect(art, owner) {
+        if (art == null) kotlinx.coroutines.delay(ART_WAIT_MS)
+        val next = art ?: HeroArt.Plain
+        if (layers.lastOrNull()?.art != next) layers.add(PictureLayer(next))
+    }
+    layers.forEach { layer ->
+        key(layer) {
+            LaunchedEffect(layer.ready) {
+                if (!layer.ready) return@LaunchedEffect
+                layer.alpha.animateTo(1f, tween(HERO_FADE_MS))
+                val covered = layers.indexOf(layer)
+                if (covered > 0) layers.removeRange(0, covered)
             }
-            else -> AsyncImage(
-                model = shown.url,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            Box(Modifier.fillMaxSize().fade(layer.alpha.asState())) {
+                when {
+                    layer.art == HeroArt.Plain || layer.failed ->
+                        Box(Modifier.fillMaxSize().background(IptvPalette.SurfaceLift))
+                    layer.art == HeroArt.None ->
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(listOf(IptvPalette.AccentDeep, IptvPalette.SurfaceLift)),
+                            ),
+                        )
+                    layer.art.isPoster -> Box(Modifier.fillMaxSize().background(IptvPalette.SurfaceLift)) {
+                        PosterArt(
+                            url = layer.art.url,
+                            posterHeight = HERO_HEIGHT - 56.dp,
+                            padding = PaddingValues(top = 28.dp, end = 48.dp),
+                            onLoaded = { layer.ready = true },
+                            onFailed = { layer.failed = true; layer.ready = true },
+                        )
+                    }
+                    else -> AsyncImage(
+                        model = layer.art.url,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        onSuccess = { layer.ready = true },
+                        onError = { layer.failed = true; layer.ready = true },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
     }
 }
+
+private const val ART_WAIT_MS = 250L
 
 private const val RESTORE_FALLBACK_MS: Long = 800L
 

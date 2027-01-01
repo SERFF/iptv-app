@@ -21,7 +21,14 @@ import coil.compose.AsyncImage
  * a faint enlargement of itself. Stretched over the full width it is blurred and loses its head.
  */
 @Composable
-fun PosterArt(url: String, posterHeight: Dp, padding: PaddingValues, modifier: Modifier = Modifier) {
+fun PosterArt(
+    url: String,
+    posterHeight: Dp,
+    padding: PaddingValues,
+    modifier: Modifier = Modifier,
+    onLoaded: () -> Unit = {},
+    onFailed: () -> Unit = {},
+) {
     Box(modifier.fillMaxSize()) {
         AsyncImage(
             model = url,
@@ -34,6 +41,8 @@ fun PosterArt(url: String, posterHeight: Dp, padding: PaddingValues, modifier: M
             model = url,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            onSuccess = { onLoaded() },
+            onError = { onFailed() },
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(padding)
