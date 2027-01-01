@@ -67,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -173,10 +175,12 @@ internal fun HeroCarousel(
     // Pause while the hero holds focus, or OK could start a title the user didn't see.
     var heroFocused by remember { mutableStateOf(false) }
     if (heroes.size > 1 && !heroFocused) {
-        LaunchedEffect(heroes) {
-            while (true) {
-                kotlinx.coroutines.delay(HERO_ROTATE_MS)
-                index = (index + 1) % heroes.size
+        LaunchedEffect(heroes, lifecycleOwner) {
+            lifecycleOwner.repeatWhileResumed {
+                while (true) {
+                    kotlinx.coroutines.delay(HERO_ROTATE_MS)
+                    index = (index + 1) % heroes.size
+                }
             }
         }
     }
@@ -213,6 +217,13 @@ internal fun HeroCarousel(
         }
     }
 }
+
+/**
+ * Runs [block] only while this screen is in front, and from the start each time it returns there.
+ * Compose keeps running effects after the app has left the screen, so the banner has to stop itself.
+ */
+internal suspend fun LifecycleOwner.repeatWhileResumed(block: suspend () -> Unit) =
+    repeatOnLifecycle(Lifecycle.State.RESUMED) { block() }
 
 @Composable
 private fun HeroDots(total: Int, current: Int, modifier: Modifier = Modifier) {
@@ -288,20 +299,27 @@ private fun HeroBanner(
         kotlinx.coroutines.delay(POSTER_ART_DELAY_MS)
         usePoster = true
     }
-    LaunchedEffect(channel.id, trailersEnabled) {
+    LaunchedEffect(channel.id) {
         val found = IptvApp.get().titleInfo.of(channel)
         info = found
         if (found?.backdropUrl == null) usePoster = true
-        if (!trailersEnabled) {
-            trailerActive = false
-            return@LaunchedEffect
+        trailerKey = found?.trailerYoutubeKey
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(channel.id, trailerKey, trailersEnabled, lifecycleOwner) {
+        if (trailerKey == null || !trailersEnabled) return@LaunchedEffect
+        lifecycleOwner.repeatWhileResumed {
+            try {
+                kotlinx.coroutines.delay(HERO_TRAILER_DELAY_MS)
+                trailerActive = true
+                kotlinx.coroutines.delay(HERO_TRAILER_START_MS)
+                if (!trailerPlaying) trailerActive = false
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                trailerActive = false
+                trailerPlaying = false
+            }
         }
-        val key = found?.trailerYoutubeKey ?: return@LaunchedEffect
-        trailerKey = key
-        kotlinx.coroutines.delay(HERO_TRAILER_DELAY_MS)
-        trailerActive = true
-        kotlinx.coroutines.delay(HERO_TRAILER_START_MS)
-        if (!trailerPlaying) trailerActive = false
     }
 
     // Focused rail card repaints the hero background (debounced upstream).
