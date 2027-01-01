@@ -185,7 +185,8 @@ private fun NetflixLayout(
     }
     val tabFocusRequester = remember { FocusRequester() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var searchVisible by remember { mutableStateOf(false) }
+    // Coming back from a detail screen with a search still open: show its results again.
+    var searchVisible by remember { mutableStateOf(state.isSearching) }
     var contextTarget by remember { mutableStateOf<Channel?>(null) }
     // Tracked via onFocusChanged on the TopBar wrapper — lets us fall BACK through to the
     // system (exit app) only when focus is already on the tabs, instead of bouncing the
@@ -476,9 +477,14 @@ private fun RailsView(
     val emptyRes = Tabs.firstOrNull { it.type == state.selectedType }?.emptyRes
         ?: R.string.channels_empty
 
+    val searchField = remember { FocusRequester() }
+    // Nobody typed this search (a recent one, or back from a detail screen): go to the results.
+    var focusResults by remember { mutableStateOf(state.isSearching) }
+
     Column(modifier = Modifier.fillMaxSize()) {
         if (searchVisible) {
             SearchBar(
+                fieldFocus = searchField,
                 query = state.searchQuery,
                 onQueryChange = onSearchChange,
                 onClose = onCloseSearch,
@@ -489,8 +495,16 @@ private fun RailsView(
         if (searchVisible && !state.isSearching && state.recentSearches.isNotEmpty()) {
             RecentSearchChips(
                 recents = state.recentSearches,
-                onPick = onSearchChange,
-                onClear = onClearRecents,
+                // These chips disappear with the focus on them; without a new place it jumps to the tabs.
+                onPick = { recent ->
+                    runCatching { searchField.requestFocus() }
+                    focusResults = true
+                    onSearchChange(recent)
+                },
+                onClear = {
+                    runCatching { searchField.requestFocus() }
+                    onClearRecents()
+                },
             )
         }
 
@@ -501,6 +515,8 @@ private fun RailsView(
                 programmes = state.programmeResults,
                 reminderKeys = state.reminderKeys,
                 nowPlaying = nowPlaying,
+                takeFocus = focusResults,
+                onFocusTaken = { focusResults = false },
                 onPlay = { ch, list ->
                     onRememberSearch()
                     onPlay(ch, list)

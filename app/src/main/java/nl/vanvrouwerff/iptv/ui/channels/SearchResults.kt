@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import nl.vanvrouwerff.iptv.ui.components.PivotColumn
 import nl.vanvrouwerff.iptv.ui.components.PivotRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -71,14 +74,16 @@ internal fun SearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit,
+    fieldFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
-    // Only composed after the viewer asked to search, so it may open the keyboard at once.
-    val focusRequester = remember { FocusRequester() }
+    // Normally composed because the viewer asked to search, so it may open the keyboard at once.
+    // With a search already filled in, the results are what they came back for.
+    val startEditing = remember { query.isBlank() }
     val context = LocalContext.current
     LaunchedEffect(Unit) {
         androidx.compose.runtime.withFrameNanos { }
-        runCatching { focusRequester.requestFocus() }
+        runCatching { fieldFocus.requestFocus() }
     }
 
     val voiceLauncher = rememberLauncherForActivityResult(
@@ -109,8 +114,8 @@ internal fun SearchBar(
                 Icon(Icons.Filled.Search, contentDescription = null, tint = IptvPalette.TextSecondary)
             },
             imeAction = ImeAction.Search,
-            startEditing = true,
-            modifier = Modifier.weight(1f).focusRequester(focusRequester),
+            startEditing = startEditing,
+            modifier = Modifier.weight(1f).focusRequester(fieldFocus),
         )
         AppIconButton(
             icon = Icons.Filled.Mic,
@@ -151,9 +156,13 @@ internal fun RecentSearchChips(
     onPick: (String) -> Unit,
     onClear: () -> Unit,
 ) {
+    val firstChip = remember { FocusRequester() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            // The field above is wide: straight down from it is often "Recente wissen".
+            .focusProperties { onEnter = { firstChip.requestFocus() } }
+            .focusGroup()
             .padding(horizontal = 48.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -170,8 +179,12 @@ internal fun RecentSearchChips(
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(recents, key = { it }) { q ->
-                RecentChip(label = q, onClick = { onPick(q) })
+            itemsIndexed(recents, key = { _, q -> q }) { index, q ->
+                RecentChip(
+                    label = q,
+                    modifier = if (index == 0) Modifier.focusRequester(firstChip) else Modifier,
+                    onClick = { onPick(q) },
+                )
             }
             item(key = "__clear__") {
                 RecentChip(
@@ -186,9 +199,10 @@ internal fun RecentSearchChips(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun RecentChip(label: String, subtle: Boolean = false, onClick: () -> Unit) {
+private fun RecentChip(label: String, modifier: Modifier = Modifier, subtle: Boolean = false, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
+        modifier = modifier,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (subtle) Color.Transparent else IptvPalette.SurfaceElevated,
@@ -216,6 +230,8 @@ internal fun SearchResultsView(
     programmes: List<ProgrammeHit>,
     reminderKeys: Set<String>,
     nowPlaying: State<Map<String, NowPlaying>>,
+    takeFocus: Boolean,
+    onFocusTaken: () -> Unit,
     onPlay: (Channel, List<Channel>) -> Unit,
     onProgramme: (ProgrammeHit) -> Unit,
 ) {
@@ -243,8 +259,21 @@ internal fun SearchResultsView(
             .filter { it.second.isNotEmpty() }
     }
 
+    val resultsFocus = remember { FocusRequester() }
+    if (takeFocus) LaunchedEffect(Unit) {
+        // The list fills in the frame after this one.
+        repeat(RESULT_FOCUS_FRAMES) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (runCatching { resultsFocus.requestFocus() }.getOrDefault(false)) {
+                onFocusTaken()
+                return@LaunchedEffect
+            }
+        }
+        onFocusTaken()
+    }
+
     PivotColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().focusRequester(resultsFocus),
         contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -381,5 +410,8 @@ private val SEARCH_POSTER_WIDTH = 160.dp
 private val SEARCH_LOGO_WIDTH = 204.dp
 
 private const val PROGRAMME_COLUMNS = 3
+
+/** How long to wait for the first result to appear before leaving the focus where it is. */
+private const val RESULT_FOCUS_FRAMES = 10
 
 private val PROGRAMME_CARD_WIDTH = 277.dp

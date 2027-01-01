@@ -111,6 +111,21 @@ internal val HERO_HEIGHT = 340.dp
 
 private const val HERO_FADE_MS = 600
 
+/**
+ * Calls [action] on every resume from now on. A new observer is first told about the resume
+ * that already happened; acting on that took the focus from the search field whenever the
+ * hero came back because the last letter was erased.
+ */
+internal fun Lifecycle.onLaterResume(action: () -> Unit): LifecycleEventObserver {
+    var catchingUp = true
+    val observer = LifecycleEventObserver { _, event ->
+        if (event == Lifecycle.Event.ON_RESUME && !catchingUp) action()
+    }
+    addObserver(observer)
+    catchingUp = false
+    return observer
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun HeroCarousel(
@@ -151,14 +166,13 @@ internal fun HeroCarousel(
     // after the PlayerActivity finishes and MainActivity resumes.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
+        val observer = lifecycleOwner.lifecycle.onLaterResume {
             // Only when the user is at the top — deeper in the rails, grabbing the hero
             // would scroll them away from where they were.
-            if (event == Lifecycle.Event.ON_RESUME && isAtTop() && focusController?.focusedCard == null) {
+            if (isAtTop() && focusController?.focusedCard == null) {
                 runCatching { focusRequester.requestFocus() }
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 

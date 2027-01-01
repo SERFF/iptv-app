@@ -140,7 +140,9 @@ fun TvTextField(
                             true
                         }
                     KeyEvent.KEYCODE_DEL -> {
-                        if (!editing && down) {
+                        if (isStrayKeyboardKey(editing, native.flags)) {
+                            true
+                        } else if (!editing && down) {
                             editing = true
                             onValueChange(value.dropLast(1))
                             true
@@ -148,7 +150,9 @@ fun TvTextField(
                     }
                     else -> {
                         val typed = native.unicodeChar
-                        if (!editing && down && typed > 31) {
+                        if (isStrayKeyboardKey(editing, native.flags)) {
+                            true
+                        } else if (!editing && down && typed > 31) {
                             editing = true
                             onValueChange(value + typed.toChar())
                             true
@@ -158,3 +162,11 @@ fun TvTextField(
             },
     )
 }
+
+/**
+ * The on-screen keyboard only has business with a field that is being edited. When it closes
+ * while a key is still held, it can go on repeating that key: a stuck backspace emptied the
+ * search as soon as the focus passed the field.
+ */
+internal fun isStrayKeyboardKey(editing: Boolean, keyFlags: Int): Boolean =
+    !editing && keyFlags and KeyEvent.FLAG_SOFT_KEYBOARD != 0
