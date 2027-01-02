@@ -1,6 +1,11 @@
 package nl.vanvrouwerff.iptv.ui.channels
 
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapLatest
 import nl.vanvrouwerff.iptv.data.DisplayNames
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -320,11 +325,15 @@ private fun HeroBanner(
         trailerKey = found?.trailerYoutubeKey
     }
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(channel.id, trailerKey, trailersEnabled, lifecycleOwner) {
-        if (trailerKey == null || !trailersEnabled) return@LaunchedEffect
+    // Starting a trailer holds up the Formuler for a moment. Nobody sees that behind a still
+    // picture, but everybody feels it while pressing keys or going through the rows.
+    var keyPresses by remember { mutableIntStateOf(0) }
+    val browsing = hoverChannel != null && hoverChannel.id != channel.id
+    LaunchedEffect(channel.id, trailerKey, trailersEnabled, browsing, lifecycleOwner) {
+        if (trailerKey == null || !trailersEnabled || browsing) return@LaunchedEffect
         lifecycleOwner.repeatWhileResumed {
             try {
-                kotlinx.coroutines.delay(HERO_TRAILER_DELAY_MS)
+                snapshotFlow { keyPresses }.awaitQuiet(HERO_TRAILER_DELAY_MS)
                 trailerActive = true
                 kotlinx.coroutines.delay(HERO_TRAILER_START_MS)
                 if (!trailerPlaying) trailerActive = false
@@ -357,7 +366,11 @@ private fun HeroBanner(
         modifier = Modifier
             .fillMaxWidth()
             .height(HERO_HEIGHT)
-            .padding(horizontal = 48.dp),
+            .padding(horizontal = 48.dp)
+            .onPreviewKeyEvent {
+                keyPresses++
+                false
+            },
     ) {
         val own = heroArt(info?.backdropUrl, channel.logoUrl.takeIf { usePoster })
         HeroPicture(
@@ -480,6 +493,12 @@ private fun HeroBanner(
             }
         }
     }
+}
+
+/** Returns once nothing new has come for [quietMs]. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+internal suspend fun Flow<*>.awaitQuiet(quietMs: Long) {
+    mapLatest { kotlinx.coroutines.delay(quietMs) }.first()
 }
 
 /** How dark the trailer is made, from its left edge (0) to its right edge (1). */
